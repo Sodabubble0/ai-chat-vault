@@ -834,6 +834,16 @@ html, body {
   color: var(--v-accent);
 }
 
+.tb-btn.painter-locked {
+  background: var(--v-accent);
+  color: #ffffff;
+  box-shadow: 0 0 0 2px var(--v-accent-soft);
+}
+
+.editor-canvas.painter-mode {
+  cursor: crosshair;
+}
+
 .tb-pill-btn {
   font-size: 12px;
   padding: 0 8px;

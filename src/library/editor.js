@@ -56,12 +56,194 @@ export function createNotebookEditor({
   let activeTableCell = null;
 
   const headingSelect = document.getElementById('tbHeadingSelect');
+  const formatPainterBtn = document.getElementById('tbFormatPainterBtn');
   const foreColorBar = document.getElementById('foreColorBar');
   const hlColorBar = document.getElementById('hlColorBar');
   const insertImageInput = document.getElementById('insertImageInput');
   const slashMenu = document.getElementById('slashMenu');
   const slashMenuList = document.getElementById('slashMenuList');
   const tableFloatBar = document.getElementById('tableFloatBar');
+
+  // ==================== Format Painter State (Single & Continuous Lock) ====================
+  let painterState = null; // { locked: boolean, styles: {...} }
+
+  function isTransparentColor(c) {
+    if (!c) return true;
+    const s = c.replace(/\s+/g, '').toLowerCase();
+    return s === 'transparent' || s === 'rgba(0,0,0,0)';
+  }
+
+  function sampleCurrentFormat() {
+    restoreSelection();
+    const sel = window.getSelection();
+    if (!sel || !sel.anchorNode || !canvasEl.contains(sel.anchorNode)) {
+      return null;
+    }
+    const el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+    if (!el) return null;
+
+    const cs = getComputedStyle(el);
+    const canvasCs = getComputedStyle(canvasEl);
+
+    // Detect block tag (H1~H4 or P)
+    const blockEl = el.closest('h1, h2, h3, h4, p, blockquote');
+    const blockTag =
+      blockEl && ['H1', 'H2', 'H3', 'H4', 'P'].includes(blockEl.tagName) ? blockEl.tagName : 'P';
+
+    // Detect inline background highlight (walk up a few inline ancestors for <mark> or colored <span>)
+    let bgColor = '';
+    let cur = el;
+    let steps = 0;
+    while (cur && cur !== canvasEl && steps < 5) {
+      const tag = cur.tagName;
+      if (['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'LI', 'TD', 'TH', 'BLOCKQUOTE'].includes(tag)) break;
+      const curBg = getComputedStyle(cur).backgroundColor;
+      if (!isTransparentColor(curBg) && curBg !== canvasCs.backgroundColor) {
+        bgColor = curBg;
+        break;
+      }
+      cur = cur.parentElement;
+      steps++;
+    }
+
+    const fontWeightNum = parseInt(cs.fontWeight, 10);
+    const isBold =
+      Boolean(el.closest('b, strong')) ||
+      cs.fontWeight === 'bold' ||
+      (!isNaN(fontWeightNum) && fontWeightNum >= 600);
+    const isItalic = Boolean(el.closest('i, em')) || cs.fontStyle === 'italic';
+    const textDec = (cs.textDecorationLine || cs.textDecoration || '').toLowerCase();
+    const isUnderline = Boolean(el.closest('u')) || textDec.includes('underline');
+    const isStrike = Boolean(el.closest('s, strike, del')) || textDec.includes('line-through');
+    const isInlineCode = Boolean(el.closest('code')) && !el.closest('pre');
+    const foreColor = cs.color && cs.color !== canvasCs.color ? cs.color : '';
+
+    return {
+      blockTag,
+      isBold,
+      isItalic,
+      isUnderline,
+      isStrike,
+      isInlineCode,
+      foreColor,
+      bgColor
+    };
+  }
+
+  function exitFormatPainter() {
+    painterState = null;
+    if (formatPainterBtn) {
+      formatPainterBtn.classList.remove('active', 'painter-locked');
+    }
+    canvasEl.classList.remove('painter-mode');
+  }
+
+  function activateFormatPainter(locked = false) {
+    const sampled = sampleCurrentFormat();
+    if (!sampled) {
+      showToast('请先将光标放在或选中要复制格式的文字上');
+      return;
+    }
+    painterState = { locked, styles: sampled };
+    if (formatPainterBtn) {
+      formatPainterBtn.classList.toggle('active', !locked);
+      formatPainterBtn.classList.toggle('painter-locked', locked);
+    }
+    canvasEl.classList.add('painter-mode');
+    showToast(
+      locked
+        ? '格式刷已锁定（连续模式）：拖动选中文字可连续刷，按 Esc 退出'
+        : '已拾取格式：拖动选中目标文字即可刷上（双击格式刷可连续刷）'
+    );
+  }
+
+  function applySampledFormatToSelection() {
+    if (!painterState || !painterState.styles) return;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || !canvasEl.contains(sel.anchorNode)) return;
+
+    const st = painterState.styles;
+    const isCollapsed = sel.isCollapsed;
+
+    if (isCollapsed) {
+      // Clicking inside a paragraph with painter active applies the block heading level (e.g. H2 -> H2)
+      if (st.blockTag && ['H1', 'H2', 'H3', 'H4', 'P'].includes(st.blockTag)) {
+        document.execCommand('formatBlock', false, st.blockTag);
+      }
+    } else {
+      // Apply exact inline formatting to selected text
+      document.execCommand('removeFormat', false, null);
+      // Also clear any existing <mark> wrapper background inside target
+      const anchorEl = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
+      const existingMark = anchorEl ? anchorEl.closest('mark') : null;
+      if (existingMark && canvasEl.contains(existingMark)) {
+        existingMark.style.backgroundColor = 'transparent';
+      }
+
+      if (st.isInlineCode) {
+        const text = sel.toString();
+        const code = document.createElement('code');
+        code.textContent = text;
+        const r = sel.getRangeAt(0);
+        r.deleteContents();
+        r.insertNode(code);
+        const after = document.createRange();
+        after.setStartAfter(code);
+        after.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(after);
+      } else {
+        if (st.isBold && !document.queryCommandState('bold')) document.execCommand('bold', false, null);
+        if (st.isItalic && !document.queryCommandState('italic')) document.execCommand('italic', false, null);
+        if (st.isUnderline && !document.queryCommandState('underline')) document.execCommand('underline', false, null);
+        if (st.isStrike && !document.queryCommandState('strikeThrough')) document.execCommand('strikeThrough', false, null);
+        if (st.foreColor) document.execCommand('foreColor', false, st.foreColor);
+        if (st.bgColor) document.execCommand('hiliteColor', false, st.bgColor);
+      }
+
+      // If entire block text was selected and sampled format was a heading, apply heading level too
+      const block = anchorEl ? anchorEl.closest('h1, h2, h3, h4, p') : null;
+      if (block && st.blockTag !== 'P' && sel.toString().trim() === (block.textContent || '').trim()) {
+        document.execCommand('formatBlock', false, st.blockTag);
+      }
+    }
+
+    syncToolbarState();
+    notifyChange();
+
+    if (!painterState.locked) {
+      exitFormatPainter();
+      showToast('已应用格式 ✓');
+    }
+  }
+
+  if (formatPainterBtn) {
+    let painterClickTimer = null;
+    formatPainterBtn.addEventListener('click', () => {
+      if (painterClickTimer) {
+        clearTimeout(painterClickTimer);
+        painterClickTimer = null;
+        return;
+      }
+      painterClickTimer = setTimeout(() => {
+        painterClickTimer = null;
+        if (painterState) {
+          exitFormatPainter();
+          showToast('已退出格式刷');
+        } else {
+          activateFormatPainter(false);
+        }
+      }, 220);
+    });
+    formatPainterBtn.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      if (painterClickTimer) {
+        clearTimeout(painterClickTimer);
+        painterClickTimer = null;
+      }
+      activateFormatPainter(true);
+    });
+  }
 
   // ==================== Selection Save / Restore ====================
   function saveSelection() {
@@ -408,6 +590,13 @@ export function createNotebookEditor({
     }
   });
 
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && painterState) {
+      exitFormatPainter();
+      showToast('已退出格式刷');
+    }
+  });
+
   // ==================== Dropdown Helpers ====================
   function closeAllDropdowns() {
     document.querySelectorAll('.dropdown-menu.open').forEach((m) => m.classList.remove('open'));
@@ -620,6 +809,13 @@ export function createNotebookEditor({
   // ==================== Markdown Shortcuts & Keyboard Handling ====================
   canvasEl.addEventListener('keydown', (e) => {
     if (!active) return;
+
+    if (e.key === 'Escape' && painterState) {
+      e.preventDefault();
+      exitFormatPainter();
+      showToast('已退出格式刷');
+      return;
+    }
 
     // Navigate open slash menu
     if (slashOpen) {
@@ -852,6 +1048,14 @@ export function createNotebookEditor({
     syncToolbarState();
   });
 
+  canvasEl.addEventListener('mouseup', () => {
+    if (!active) return;
+    if (painterState) {
+      // Wait a tick for browser selection to finalize after mouseup
+      setTimeout(() => applySampledFormatToSelection(), 10);
+    }
+  });
+
   canvasEl.addEventListener('keyup', () => {
     saveSelection();
     syncToolbarState();
@@ -1012,6 +1216,7 @@ export function createNotebookEditor({
 
     unmount() {
       active = false;
+      exitFormatPainter();
       titleEl.setAttribute('contenteditable', 'false');
       canvasEl.style.display = 'none';
       toolbarEl.style.display = 'none';
