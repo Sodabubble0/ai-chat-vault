@@ -79,7 +79,7 @@ def write_host_manifest(bat_path, ext_ids):
     manifest_path = os.path.join(SCRIPT_DIR, f'{HOST_NAME}.json')
     data = {
         'name': HOST_NAME,
-        'description': 'AI Chat Vault Local Disk Storage Bridge (Zero C-drive bloat, permanent auth)',
+        'description': 'AI Chat Vault Local Disk Storage Bridge',
         'path': bat_path,
         'type': 'stdio',
         'allowed_origins': [f'chrome-extension://{eid}/' for eid in ext_ids]

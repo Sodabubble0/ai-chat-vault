@@ -1117,7 +1117,7 @@ async function renderStorageStatusUI(statusOverride = null) {
   if (status.mode === 'native') {
     const okHtml =
       status.permission === 'granted'
-        ? '<span style="color:#10a37f;font-weight:600;">永久直存生效中（重启免授权 · 0 C盘占用）</span>'
+        ? '<span style="color:#10a37f;font-weight:600;">本地直存生效中（重启免授权）</span>'
         : `<span style="color:#ef4444;font-weight:600;">桥接连接异常：${escapeText(status.nativeError || '请运行 安装本地存储桥接.bat')}</span>`;
     els.modalStorageStatus.innerHTML = `
       <div><strong>当前模式：</strong>永久本地直存（Native Bridge）</div>
