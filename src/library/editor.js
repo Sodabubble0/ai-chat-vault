@@ -65,7 +65,7 @@ export function createNotebookEditor({
   const tableFloatBar = document.getElementById('tableFloatBar');
 
   // ==================== Format Painter State (Single & Continuous Lock) ====================
-  let painterState = null; // { locked: boolean, styles: {...} }
+  let painterState = null; // { locked: boolean, styles: {...}, activatedAt: number }
 
   function isTransparentColor(c) {
     if (!c) return true;
@@ -73,28 +73,92 @@ export function createNotebookEditor({
     return s === 'transparent' || s === 'rgba(0,0,0,0)';
   }
 
-  function sampleCurrentFormat() {
-    restoreSelection();
-    const sel = window.getSelection();
-    if (!sel || !sel.anchorNode || !canvasEl.contains(sel.anchorNode)) {
-      return null;
+  /**
+   * Locate the actual visible text element inside a Selection Range
+   * (avoids reading an outer <p> when selection starts at the boundary of <strong>/<mark>/<span>).
+   */
+  function getSampleElementFromRange(range) {
+    if (!range) return null;
+    if (range.collapsed) {
+      const n = range.startContainer;
+      return n.nodeType === 1 ? n : n.parentElement;
     }
-    const el = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
-    if (!el) return null;
+
+    // If startContainer is a Text node with characters remaining inside the range, use it directly
+    if (
+      range.startContainer.nodeType === Node.TEXT_NODE &&
+      range.startOffset < (range.startContainer.nodeValue || '').length
+    ) {
+      const sliced = range.startContainer.nodeValue.slice(range.startOffset);
+      if (sliced.trim().length > 0) {
+        return range.startContainer.parentElement;
+      }
+    }
+
+    // Otherwise walk text nodes inside the commonAncestorContainer to find the first non-empty text intersecting the range
+    const root =
+      range.commonAncestorContainer.nodeType === 1
+        ? range.commonAncestorContainer
+        : range.commonAncestorContainer.parentElement || canvasEl;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const val = node.nodeValue || '';
+      if (!val.trim()) continue;
+      // Skip boundary text nodes where 0 characters are actually inside the range
+      if (node === range.startContainer && range.startOffset >= val.length) continue;
+      if (node === range.endContainer && range.endOffset <= 0) continue;
+      try {
+        if (range.intersectsNode(node)) {
+          return node.parentElement;
+        }
+      } catch (_) {}
+    }
+
+    const fallback = range.startContainer;
+    return fallback.nodeType === 1 ? fallback : fallback.parentElement;
+  }
+
+  function describeSampledFormat(st) {
+    const parts = [];
+    if (st.blockTag && st.blockTag !== 'P') parts.push(st.blockTag.replace('H', '标题'));
+    if (st.isBold && st.blockTag === 'P') parts.push('加粗');
+    if (st.isItalic) parts.push('斜体');
+    if (st.isUnderline) parts.push('下划线');
+    if (st.isStrike) parts.push('删除线');
+    if (st.isInlineCode) parts.push('行内代码');
+    if (st.foreColor) parts.push('文字色');
+    if (st.bgColor) parts.push('荧光高亮');
+    return parts.length ? parts.join(' + ') : '普通正文';
+  }
+
+  function sampleCurrentFormat() {
+    const sel = window.getSelection();
+    let range = null;
+    if (sel && sel.rangeCount > 0 && canvasEl.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      range = sel.getRangeAt(0).cloneRange();
+    } else if (savedRange && canvasEl.contains(savedRange.commonAncestorContainer)) {
+      range = savedRange.cloneRange();
+      restoreSelection();
+    }
+    if (!range) return null;
+
+    const el = getSampleElementFromRange(range);
+    if (!el || !canvasEl.contains(el)) return null;
 
     const cs = getComputedStyle(el);
     const canvasCs = getComputedStyle(canvasEl);
 
     // Detect block tag (H1~H4 or P)
-    const blockEl = el.closest('h1, h2, h3, h4, p, blockquote');
+    const blockEl = el.closest('h1, h2, h3, h4, p, blockquote, li');
     const blockTag =
       blockEl && ['H1', 'H2', 'H3', 'H4', 'P'].includes(blockEl.tagName) ? blockEl.tagName : 'P';
 
-    // Detect inline background highlight (walk up a few inline ancestors for <mark> or colored <span>)
+    // Detect inline background highlight by walking inline wrappers (e.g. <mark>, <span style="background-color:...">)
     let bgColor = '';
     let cur = el;
     let steps = 0;
-    while (cur && cur !== canvasEl && steps < 5) {
+    while (cur && cur !== canvasEl && steps < 6) {
       const tag = cur.tagName;
       if (['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'LI', 'TD', 'TH', 'BLOCKQUOTE'].includes(tag)) break;
       const curBg = getComputedStyle(cur).backgroundColor;
@@ -107,14 +171,24 @@ export function createNotebookEditor({
     }
 
     const fontWeightNum = parseInt(cs.fontWeight, 10);
+    const isHeading = ['H1', 'H2', 'H3', 'H4'].includes(blockTag);
     const isBold =
       Boolean(el.closest('b, strong')) ||
-      cs.fontWeight === 'bold' ||
-      (!isNaN(fontWeightNum) && fontWeightNum >= 600);
-    const isItalic = Boolean(el.closest('i, em')) || cs.fontStyle === 'italic';
+      (!isHeading && (cs.fontWeight === 'bold' || (!isNaN(fontWeightNum) && fontWeightNum >= 600))) ||
+      (!isHeading && (() => { try { return document.queryCommandState('bold'); } catch (_) { return false; } })());
+    const isItalic =
+      Boolean(el.closest('i, em')) ||
+      cs.fontStyle === 'italic' ||
+      (() => { try { return document.queryCommandState('italic'); } catch (_) { return false; } })();
     const textDec = (cs.textDecorationLine || cs.textDecoration || '').toLowerCase();
-    const isUnderline = Boolean(el.closest('u')) || textDec.includes('underline');
-    const isStrike = Boolean(el.closest('s, strike, del')) || textDec.includes('line-through');
+    const isUnderline =
+      Boolean(el.closest('u')) ||
+      textDec.includes('underline') ||
+      (() => { try { return document.queryCommandState('underline'); } catch (_) { return false; } })();
+    const isStrike =
+      Boolean(el.closest('s, strike, del')) ||
+      textDec.includes('line-through') ||
+      (() => { try { return document.queryCommandState('strikeThrough'); } catch (_) { return false; } })();
     const isInlineCode = Boolean(el.closest('code')) && !el.closest('pre');
     const foreColor = cs.color && cs.color !== canvasCs.color ? cs.color : '';
 
@@ -139,47 +213,71 @@ export function createNotebookEditor({
   }
 
   function activateFormatPainter(locked = false) {
+    // Sample synchronously RIGHT NOW before user moves the mouse!
     const sampled = sampleCurrentFormat();
     if (!sampled) {
-      showToast('请先将光标放在或选中要复制格式的文字上');
+      showToast('请先选中或将光标放在要复制格式的文字上');
       return;
     }
-    painterState = { locked, styles: sampled };
+    painterState = { locked, styles: sampled, activatedAt: Date.now() };
     if (formatPainterBtn) {
       formatPainterBtn.classList.toggle('active', !locked);
       formatPainterBtn.classList.toggle('painter-locked', locked);
     }
     canvasEl.classList.add('painter-mode');
+    const desc = describeSampledFormat(sampled);
     showToast(
       locked
-        ? '格式刷已锁定（连续模式）：拖动选中文字可连续刷，按 Esc 退出'
-        : '已拾取格式：拖动选中目标文字即可刷上（双击格式刷可连续刷）'
+        ? `格式刷已锁定（${desc}）：可连续拖选刷多处，按 Esc 退出`
+        : `已拾取「${desc}」：拖动选中目标文字即可刷上`
     );
   }
 
   function applySampledFormatToSelection() {
     if (!painterState || !painterState.styles) return;
     const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0 || !canvasEl.contains(sel.anchorNode)) return;
+    if (!sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (!canvasEl.contains(range.commonAncestorContainer)) return;
 
     const st = painterState.styles;
     const isCollapsed = sel.isCollapsed;
+    const targetEl = getSampleElementFromRange(range);
+    const block = targetEl ? targetEl.closest('h1, h2, h3, h4, p') : null;
+
+    try {
+      document.execCommand('styleWithCSS', false, true);
+    } catch (_) {}
 
     if (isCollapsed) {
-      // Clicking inside a paragraph with painter active applies the block heading level (e.g. H2 -> H2)
+      // Single click inside a paragraph applies block heading level (H1~H4 / P)
       if (st.blockTag && ['H1', 'H2', 'H3', 'H4', 'P'].includes(st.blockTag)) {
         document.execCommand('formatBlock', false, st.blockTag);
       }
     } else {
-      // Apply exact inline formatting to selected text
+      const selectedText = sel.toString().trim();
+      const blockText = block ? (block.textContent || '').trim() : '';
+      const coversMostOfBlock =
+        Boolean(block) &&
+        blockText.length > 0 &&
+        selectedText.length >= Math.max(1, blockText.length * 0.65);
+
+      // 1. Clear old inline formatting on selected range
       document.execCommand('removeFormat', false, null);
-      // Also clear any existing <mark> wrapper background inside target
-      const anchorEl = sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement;
-      const existingMark = anchorEl ? anchorEl.closest('mark') : null;
-      if (existingMark && canvasEl.contains(existingMark)) {
-        existingMark.style.backgroundColor = 'transparent';
+      if (targetEl) {
+        const existingMark = targetEl.closest('mark');
+        if (existingMark && canvasEl.contains(existingMark)) {
+          existingMark.style.backgroundColor = 'transparent';
+        }
       }
 
+      // 2. Apply block heading tag if source is a heading (or resetting a heading back to P) and selection covers most of the block
+      const targetIsHeading = Boolean(block && ['H1', 'H2', 'H3', 'H4'].includes(block.tagName));
+      if (coversMostOfBlock && (st.blockTag !== 'P' || targetIsHeading)) {
+        document.execCommand('formatBlock', false, st.blockTag);
+      }
+
+      // 3. Apply inline formatting
       if (st.isInlineCode) {
         const text = sel.toString();
         const code = document.createElement('code');
@@ -193,18 +291,26 @@ export function createNotebookEditor({
         sel.removeAllRanges();
         sel.addRange(after);
       } else {
-        if (st.isBold && !document.queryCommandState('bold')) document.execCommand('bold', false, null);
-        if (st.isItalic && !document.queryCommandState('italic')) document.execCommand('italic', false, null);
-        if (st.isUnderline && !document.queryCommandState('underline')) document.execCommand('underline', false, null);
-        if (st.isStrike && !document.queryCommandState('strikeThrough')) document.execCommand('strikeThrough', false, null);
-        if (st.foreColor) document.execCommand('foreColor', false, st.foreColor);
-        if (st.bgColor) document.execCommand('hiliteColor', false, st.bgColor);
-      }
-
-      // If entire block text was selected and sampled format was a heading, apply heading level too
-      const block = anchorEl ? anchorEl.closest('h1, h2, h3, h4, p') : null;
-      if (block && st.blockTag !== 'P' && sel.toString().trim() === (block.textContent || '').trim()) {
-        document.execCommand('formatBlock', false, st.blockTag);
+        // Re-check command states after removeFormat/formatBlock
+        const applyBold = st.isBold || (st.blockTag !== 'P' && !coversMostOfBlock);
+        if (applyBold && !document.queryCommandState('bold')) {
+          document.execCommand('bold', false, null);
+        }
+        if (st.isItalic && !document.queryCommandState('italic')) {
+          document.execCommand('italic', false, null);
+        }
+        if (st.isUnderline && !document.queryCommandState('underline')) {
+          document.execCommand('underline', false, null);
+        }
+        if (st.isStrike && !document.queryCommandState('strikeThrough')) {
+          document.execCommand('strikeThrough', false, null);
+        }
+        if (st.foreColor) {
+          document.execCommand('foreColor', false, st.foreColor);
+        }
+        if (st.bgColor) {
+          document.execCommand('hiliteColor', false, st.bgColor);
+        }
       }
     }
 
@@ -218,32 +324,39 @@ export function createNotebookEditor({
   }
 
   if (formatPainterBtn) {
-    let painterClickTimer = null;
-    formatPainterBtn.addEventListener('click', () => {
-      if (painterClickTimer) {
-        clearTimeout(painterClickTimer);
-        painterClickTimer = null;
+    // Immediate synchronous sampling on click (zero setTimeout delay!)
+    formatPainterBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      // If clicked again within 400ms (double-click gesture), upgrade to continuous locked mode
+      if (painterState && !painterState.locked && Date.now() - painterState.activatedAt < 450) {
+        painterState.locked = true;
+        formatPainterBtn.classList.remove('active');
+        formatPainterBtn.classList.add('painter-locked');
+        showToast(`格式刷已锁定（${describeSampledFormat(painterState.styles)}）：可连续刷多处，按 Esc 退出`);
         return;
       }
-      painterClickTimer = setTimeout(() => {
-        painterClickTimer = null;
-        if (painterState) {
-          exitFormatPainter();
-          showToast('已退出格式刷');
-        } else {
-          activateFormatPainter(false);
-        }
-      }, 220);
-    });
-    formatPainterBtn.addEventListener('dblclick', (e) => {
-      e.preventDefault();
-      if (painterClickTimer) {
-        clearTimeout(painterClickTimer);
-        painterClickTimer = null;
+      if (painterState) {
+        exitFormatPainter();
+        showToast('已退出格式刷');
+      } else {
+        activateFormatPainter(false);
       }
-      activateFormatPainter(true);
     });
   }
+
+  // Listen on document mouseup so dragging past line edges still triggers Format Painter!
+  let painterMouseDownInCanvas = false;
+  canvasEl.addEventListener('mousedown', () => {
+    painterMouseDownInCanvas = true;
+  });
+  document.addEventListener('mouseup', () => {
+    if (!active || !painterState || !painterMouseDownInCanvas) {
+      painterMouseDownInCanvas = false;
+      return;
+    }
+    painterMouseDownInCanvas = false;
+    setTimeout(() => applySampledFormatToSelection(), 15);
+  });
 
   // ==================== Selection Save / Restore ====================
   function saveSelection() {
@@ -1046,14 +1159,6 @@ export function createNotebookEditor({
 
     saveSelection();
     syncToolbarState();
-  });
-
-  canvasEl.addEventListener('mouseup', () => {
-    if (!active) return;
-    if (painterState) {
-      // Wait a tick for browser selection to finalize after mouseup
-      setTimeout(() => applySampledFormatToSelection(), 10);
-    }
   });
 
   canvasEl.addEventListener('keyup', () => {
