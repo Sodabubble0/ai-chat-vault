@@ -5,34 +5,49 @@
 
 export const NATIVE_HOST_NAME = 'com.aichatvault.native';
 
-export function sendNative(message) {
+export function sendNative(message, { timeoutMs = 10000 } = {}) {
   return new Promise((resolve, reject) => {
     if (!chrome?.runtime?.sendNativeMessage) {
       reject(new Error('当前环境不支持 Native Messaging'));
       return;
     }
+    let settled = false;
+    let timer = null;
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new Error(`本地直存桥接响应超时（>${Math.round(timeoutMs / 1000)}秒），请稍后重试`));
+      }, timeoutMs);
+    }
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      fn(val);
+    };
     try {
       chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, message, (response) => {
         const lastErr = chrome.runtime.lastError;
         if (lastErr) {
-          reject(new Error(lastErr.message || '无法连接本地直存桥接'));
+          finish(reject, new Error(lastErr.message || '无法连接本地直存桥接'));
           return;
         }
         if (!response) {
-          reject(new Error('本地直存桥接未返回数据'));
+          finish(reject, new Error('本地直存桥接未返回数据'));
           return;
         }
-        resolve(response);
+        finish(resolve, response);
       });
     } catch (err) {
-      reject(err);
+      finish(reject, err);
     }
   });
 }
 
 export async function pingNativeHost() {
   try {
-    const res = await sendNative({ action: 'ping' });
+    const res = await sendNative({ action: 'ping' }, { timeoutMs: 5000 });
     return { available: Boolean(res && res.ok), info: res };
   } catch (err) {
     return { available: false, error: err.message || String(err) };
@@ -40,25 +55,28 @@ export async function pingNativeHost() {
 }
 
 export async function nativeValidateDir(baseDir) {
-  return await sendNative({ action: 'validate_dir', baseDir });
+  return await sendNative({ action: 'validate_dir', baseDir }, { timeoutMs: 10000 });
 }
 
 export async function nativePickFolder(initialDir = '') {
-  return await sendNative({ action: 'pick_folder', initialDir });
+  return await sendNative({ action: 'pick_folder', initialDir }, { timeoutMs: 300000 });
 }
 
 export async function nativeOpenFolder(baseDir, subDir = '') {
-  return await sendNative({ action: 'open_folder', baseDir, subDir });
+  return await sendNative({ action: 'open_folder', baseDir, subDir }, { timeoutMs: 8000 });
 }
 
 export async function nativeSaveItem(baseDir, record, htmlContent = '', saveHtmlCopy = true) {
-  return await sendNative({
-    action: 'save_item',
-    baseDir,
-    record,
-    htmlContent,
-    saveHtmlCopy
-  });
+  return await sendNative(
+    {
+      action: 'save_item',
+      baseDir,
+      record,
+      htmlContent,
+      saveHtmlCopy
+    },
+    { timeoutMs: 25000 }
+  );
 }
 
 export async function nativeListItems(baseDir, filters = {}) {

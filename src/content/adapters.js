@@ -68,15 +68,16 @@
     return /copy|复制|good response|bad response|满意|不错|赞|踩|read aloud|朗读|regenerate|重新生成|retry|重试/.test(label);
   }
 
-  function isElementHidden(el) {
+  function isElementHidden(el, { checkVisibility = false } = {}) {
     if (!el) return true;
     if (el.hasAttribute('inert') || el.hidden) return true;
     if (el.closest('[inert], [hidden]')) return true;
-    const inlineDisplay = (el.style && el.style.display || '').toLowerCase();
+    const inlineDisplay = ((el.style && el.style.display) || '').toLowerCase();
     if (inlineDisplay === 'none') return true;
     try {
       const cs = getComputedStyle(el);
-      if (cs.display === 'none' || cs.visibility === 'hidden') return true;
+      if (cs.display === 'none') return true;
+      if (checkVisibility && cs.visibility === 'hidden') return true;
     } catch (_) {}
     return false;
   }
@@ -88,7 +89,7 @@
     const nativeBars = Array.from(root.querySelectorAll('.turn-action-controls')).filter(
       (bar) =>
         !bar.closest('[data-transcript-key^="user-message-"], [class*="group/user-message"], [inert]') &&
-        !isElementHidden(bar)
+        !isElementHidden(bar, { checkVisibility: true })
     );
     if (nativeBars.length > 0) {
       return nativeBars[nativeBars.length - 1];
@@ -221,7 +222,10 @@
    * - actionBarEl (from assistant .turn-action-controls only)
    */
   function parseTranscriptTurn(transcriptEl, idx, isLast, generating) {
-    const userBlock = transcriptEl.querySelector('[data-transcript-key^="user-message-"]');
+    const userBlock =
+      transcriptEl.querySelector('[data-transcript-key^="user-message-"]') ||
+      transcriptEl.querySelector('[data-message-author-role="user"]') ||
+      transcriptEl.querySelector('[data-user-message-bubble="true"]');
     let userContentEl = null;
     if (userBlock && !isElementHidden(userBlock)) {
       userContentEl =
@@ -231,17 +235,47 @@
         userBlock;
     }
 
-    // Collect visible assistant answer blocks (excluding user blocks and inert/hidden drafts)
-    const assistantBlocks = Array.from(
-      transcriptEl.querySelectorAll('[data-transcript-key^="assistant-message-"]')
-    ).filter((el) => !isElementHidden(el));
+    const isNonAssistantPart = (el) => {
+      if (!el) return true;
+      if (userBlock && (el === userBlock || userBlock.contains(el))) return true;
+      if (el.closest('[data-transcript-key^="user-message-"], [class*="group/user-message"], [data-transcript-key^="chatgpt-reasoning-group-"], [data-ai-vault-ui]')) {
+        return true;
+      }
+      return false;
+    };
 
-    // Fallback: search unit keys ending in ":assistant"
-    let contentEls = assistantBlocks;
+    // Tier 1: Explicit 2026 assistant-message transcript keys
+    let contentEls = Array.from(
+      transcriptEl.querySelectorAll('[data-transcript-key^="assistant-message-"]')
+    ).filter((el) => !isElementHidden(el) && !(userBlock && userBlock.contains(el)));
+
+    // Tier 2: Search unit keys / markdown-text-style / standard author role
     if (!contentEls.length) {
       contentEls = Array.from(
-        transcriptEl.querySelectorAll('[data-chatgpt-search-unit-key$=":assistant"], [data-markdown-text-style="assistant-message"]')
-      ).filter((el) => !isElementHidden(el) && !el.closest('[data-transcript-key^="chatgpt-reasoning-group-"]'));
+        transcriptEl.querySelectorAll(
+          '[data-chatgpt-search-unit-key$=":assistant"], [data-markdown-text-style="assistant-message"], [data-message-author-role="assistant"], [data-author-role="assistant"]'
+        )
+      ).filter((el) => !isElementHidden(el) && !isNonAssistantPart(el));
+      contentEls = dedupeOuterElements(contentEls);
+    }
+
+    // Tier 3: Per-turn fallback to markdown/prose blocks inside this transcript (excluding user/reasoning)
+    if (!contentEls.length) {
+      contentEls = Array.from(transcriptEl.querySelectorAll('.markdown, .prose')).filter(
+        (el) => !isElementHidden(el) && !isNonAssistantPart(el) && !el.closest('button, nav, aside')
+      );
+      contentEls = dedupeOuterElements(contentEls);
+    }
+
+    // Tier 4: Per-turn fallback to any other non-user transcript key block (e.g. raw UUID keys)
+    if (!contentEls.length) {
+      contentEls = Array.from(transcriptEl.querySelectorAll('[data-transcript-key]')).filter((el) => {
+        if (isElementHidden(el) || isNonAssistantPart(el)) return false;
+        const key = (el.getAttribute('data-transcript-key') || '').toLowerCase();
+        if (key.startsWith('user-message-') || key.startsWith('chatgpt-reasoning-group-')) return false;
+        const hasBody = (el.textContent || '').trim().length >= 2 || Boolean(el.querySelector('img, svg, canvas, iframe, table, pre'));
+        return hasBody;
+      });
       contentEls = dedupeOuterElements(contentEls);
     }
 
@@ -261,7 +295,7 @@
       let sib = transcriptEl.nextElementSibling;
       let hop = 0;
       while (sib && hop < 3) {
-        if (sib.matches('.turn-action-controls') && !isElementHidden(sib)) {
+        if (sib.matches('.turn-action-controls') && !isElementHidden(sib, { checkVisibility: true })) {
           actionBarEl = sib;
           break;
         }
@@ -301,6 +335,7 @@
 
     return {
       turnId,
+      strategy: 'transcript',
       containerEl: transcriptEl,
       contentEl: primaryContentEl,
       contentEls,
@@ -345,183 +380,250 @@
       );
     },
     getAssistantTurns() {
-      const rootScope = document.querySelector('main') || document.body;
-      if (!rootScope) return [];
       const generating = this.isGenerating();
+      const scanScope = (rootScope) => {
+        if (!rootScope) return [];
+        const collected = [];
+        const overlapsCollected = (el) =>
+          collected.some((t) => t.containerEl === el || t.containerEl.contains(el) || el.contains(t.contentEl));
 
-      // Strategy 0 (Primary for 2026 ChatGPT): [data-turn-transcript] containers cleanly separate user & assistant!
-      const transcriptNodes = dedupeOuterElements(
-        Array.from(rootScope.querySelectorAll('[data-turn-transcript]')).filter((el) => !isInsideChromeUi(el))
-      );
-      if (transcriptNodes.length > 0) {
-        const turns = [];
-        for (let i = 0; i < transcriptNodes.length; i++) {
-          const parsed = parseTranscriptTurn(transcriptNodes[i], i, i === transcriptNodes.length - 1, generating);
-          if (parsed) turns.push(parsed);
-        }
-        if (turns.length > 0) return turns;
-      }
-
-      // Strategy A: Standard turn wrappers (article / section / data-testid / data-turn / data-turn-id)
-      const rawTurns = Array.from(
-        rootScope.querySelectorAll(
-          'article[data-testid^="conversation-turn-"], section[data-testid^="conversation-turn-"], [data-testid^="conversation-turn-"], [data-turn="assistant"], [data-turn="user"], [data-turn-id], article'
-        )
-      ).filter((el) => !isInsideChromeUi(el));
-
-      const turnNodes = dedupeOuterElements(rawTurns);
-      if (turnNodes.length > 0) {
-        const classified = turnNodes.map((el) => ({ el, role: classifyChatGptTurn(el) }));
-        const turns = [];
-
-        for (let i = 0; i < classified.length; i++) {
-          if (classified[i].role !== 'assistant') continue;
-          const art = classified[i].el;
-
-          let userContentEl = null;
-          for (let j = i - 1; j >= 0; j--) {
-            if (classified[j].role === 'user') {
-              const uEl = classified[j].el;
-              userContentEl =
-                uEl.querySelector('.whitespace-pre-wrap, [data-message-author-role="user"], [data-author-role="user"]') || uEl;
-              break;
-            }
+        // Strategy 0 (Primary for 2026 ChatGPT): [data-turn-transcript] containers cleanly separate user & assistant!
+        const transcriptNodes = dedupeOuterElements(
+          Array.from(rootScope.querySelectorAll('[data-turn-transcript]')).filter((el) => !isInsideChromeUi(el))
+        );
+        if (transcriptNodes.length > 0) {
+          for (let i = 0; i < transcriptNodes.length; i++) {
+            const parsed = parseTranscriptTurn(transcriptNodes[i], i, i === transcriptNodes.length - 1, generating);
+            if (parsed) collected.push(parsed);
           }
-
-          const actionBarEl = findActionBarIn(art);
-          const contentEl = findContentNodeIn(art, actionBarEl);
-          if (!contentEl) continue;
-
-          const thinkingEl =
-            art.querySelector('[data-testid*="thought"], [class*="thinking-content"], details') || null;
-
-          const msgNode = art.querySelector('[data-message-id]');
-          const msgId =
-            (msgNode && msgNode.getAttribute('data-message-id')) ||
-            art.getAttribute('data-turn-id') ||
-            art.getAttribute('data-testid') ||
-            `turn_${i}_${hashString(contentEl.textContent)}`;
-
-          const isLast = i === classified.length - 1;
-          const isStreaming = Boolean(
-            art.querySelector('.result-streaming') || (isLast && generating)
+          // Supplement with any uncovered markdown/assistant blocks outside parsed transcripts
+          const extraMds = dedupeOuterElements(
+            Array.from(
+              rootScope.querySelectorAll('.markdown, .prose, [data-markdown-text-style="assistant-message"]')
+            ).filter(
+              (el) =>
+                !isInsideChromeUi(el) &&
+                !isElementHidden(el) &&
+                !el.closest('[data-transcript-key^="user-message-"], [class*="group/user-message"], [data-transcript-key^="chatgpt-reasoning-group-"]') &&
+                !overlapsCollected(el)
+            )
           );
+          extraMds.forEach((mdEl, idx) => {
+            let containerEl = mdEl.closest('[data-turn-transcript], article, [data-turn-id]') || mdEl.parentElement || mdEl;
+            if (overlapsCollected(containerEl)) containerEl = mdEl.parentElement || mdEl;
+            const actionBarEl = findActionBarIn(containerEl);
+            collected.push({
+              turnId: `extra_md_${idx}_${hashString(mdEl.textContent)}`,
+              strategy: 'transcript+md',
+              containerEl,
+              contentEl: mdEl,
+              contentEls: [mdEl],
+              thinkingEl: null,
+              userContentEl: null,
+              actionBarEl,
+              isStreaming: Boolean(mdEl.closest('.result-streaming'))
+            });
+          });
+          if (collected.length > 0) return collected;
+        }
 
-          turns.push({
-            turnId: msgId,
-            containerEl: art,
-            contentEl,
-            contentEls: [contentEl],
-            thinkingEl: thinkingEl && !contentEl.contains(thinkingEl) ? thinkingEl : null,
-            userContentEl,
-            actionBarEl,
-            isStreaming
+        // Strategy A: Standard turn wrappers (article / section / data-testid / data-turn / data-turn-id)
+        const rawTurns = Array.from(
+          rootScope.querySelectorAll(
+            'article[data-testid^="conversation-turn-"], section[data-testid^="conversation-turn-"], [data-testid^="conversation-turn-"], [data-turn="assistant"], [data-turn="user"], [data-turn-id], article'
+          )
+        ).filter((el) => !isInsideChromeUi(el));
+
+        const turnNodes = dedupeOuterElements(rawTurns);
+        if (turnNodes.length > 0) {
+          const classified = turnNodes.map((el) => ({ el, role: classifyChatGptTurn(el) }));
+          const turns = [];
+
+          for (let i = 0; i < classified.length; i++) {
+            if (classified[i].role !== 'assistant') continue;
+            const art = classified[i].el;
+
+            let userContentEl = null;
+            for (let j = i - 1; j >= 0; j--) {
+              if (classified[j].role === 'user') {
+                const uEl = classified[j].el;
+                userContentEl =
+                  uEl.querySelector('.whitespace-pre-wrap, [data-message-author-role="user"], [data-author-role="user"]') || uEl;
+                break;
+              }
+            }
+
+            const actionBarEl = findActionBarIn(art);
+            const contentEl = findContentNodeIn(art, actionBarEl);
+            if (!contentEl) continue;
+
+            const thinkingEl =
+              art.querySelector('[data-testid*="thought"], [class*="thinking-content"], details') || null;
+
+            const msgNode = art.querySelector('[data-message-id]');
+            const msgId =
+              (msgNode && msgNode.getAttribute('data-message-id')) ||
+              art.getAttribute('data-turn-id') ||
+              art.getAttribute('data-testid') ||
+              `turn_${i}_${hashString(contentEl.textContent)}`;
+
+            const isLast = i === classified.length - 1;
+            const isStreaming = Boolean(
+              art.querySelector('.result-streaming') || (isLast && generating)
+            );
+
+            turns.push({
+              turnId: msgId,
+              strategy: 'article',
+              containerEl: art,
+              contentEl,
+              contentEls: [contentEl],
+              thinkingEl: thinkingEl && !contentEl.contains(thinkingEl) ? thinkingEl : null,
+              userContentEl,
+              actionBarEl,
+              isStreaming
+            });
+          }
+          if (turns.length > 0) return turns;
+        }
+
+        // Strategy B: Anchor directly on .markdown / .prose / [data-markdown-text-style="assistant-message"]
+        const mdBlocks = dedupeOuterElements(
+          Array.from(
+            rootScope.querySelectorAll('.markdown, .prose, [data-markdown-text-style="assistant-message"]')
+          ).filter(
+            (el) =>
+              !isInsideChromeUi(el) &&
+              !isElementHidden(el) &&
+              !el.closest('[data-transcript-key^="user-message-"], [class*="group/user-message"], [data-transcript-key^="chatgpt-reasoning-group-"]')
+          )
+        );
+        if (mdBlocks.length > 0) {
+          return mdBlocks.map((mdEl, idx) => {
+            let containerEl = mdEl.parentElement || mdEl;
+            let actionBarEl = findActionBarIn(containerEl);
+            let steps = 0;
+            while (!actionBarEl && containerEl.parentElement && containerEl.parentElement !== rootScope && steps < 6) {
+              const parent = containerEl.parentElement;
+              const otherMds = mdBlocks.filter((m) => m !== mdEl && parent.contains(m));
+              if (otherMds.length > 0) break;
+              containerEl = parent;
+              actionBarEl = findActionBarIn(containerEl);
+              steps++;
+            }
+
+            let userContentEl = null;
+            let prev = containerEl.previousElementSibling;
+            let back = 0;
+            while (prev && back < 3) {
+              if (!prev.querySelector('.markdown, .prose') && (prev.textContent || '').trim().length > 0) {
+                userContentEl = prev.querySelector('.whitespace-pre-wrap') || prev;
+                break;
+              }
+              prev = prev.previousElementSibling;
+              back++;
+            }
+
+            return {
+              turnId: `md_${idx}_${hashString(mdEl.textContent)}`,
+              strategy: 'markdown',
+              containerEl,
+              contentEl: mdEl,
+              contentEls: [mdEl],
+              thinkingEl: null,
+              userContentEl,
+              actionBarEl,
+              isStreaming: Boolean(mdEl.closest('.result-streaming'))
+            };
           });
         }
-        if (turns.length > 0) return turns;
-      }
 
-      // Strategy B: Anchor directly on .markdown / .prose / [data-markdown-text-style="assistant-message"]
-      const mdBlocks = dedupeOuterElements(
-        Array.from(
-          rootScope.querySelectorAll('.markdown, .prose, [data-markdown-text-style="assistant-message"]')
-        ).filter((el) => !isInsideChromeUi(el) && !isElementHidden(el))
-      );
-      if (mdBlocks.length > 0) {
-        return mdBlocks.map((mdEl, idx) => {
-          let containerEl = mdEl.parentElement || mdEl;
-          let actionBarEl = findActionBarIn(containerEl);
-          let steps = 0;
-          while (!actionBarEl && containerEl.parentElement && containerEl.parentElement !== rootScope && steps < 6) {
-            const parent = containerEl.parentElement;
-            const otherMds = mdBlocks.filter((m) => m !== mdEl && parent.contains(m));
-            if (otherMds.length > 0) break;
-            containerEl = parent;
-            actionBarEl = findActionBarIn(containerEl);
-            steps++;
+        // Strategy C: Fallback via visible assistant action bars (explicitly skipping user-message bars)
+        const actionButtons = Array.from(rootScope.querySelectorAll('button')).filter(isTurnActionButton);
+        const barSet = new Set();
+        const bars = [];
+        for (const btn of actionButtons) {
+          const bar = findActionBarIn(btn.parentElement?.parentElement || btn.parentElement);
+          if (bar && !barSet.has(bar)) {
+            barSet.add(bar);
+            bars.push(bar);
           }
-
-          let userContentEl = null;
-          let prev = containerEl.previousElementSibling;
-          let back = 0;
-          while (prev && back < 3) {
-            if (!prev.querySelector('.markdown, .prose') && (prev.textContent || '').trim().length > 0) {
-              userContentEl = prev.querySelector('.whitespace-pre-wrap') || prev;
-              break;
-            }
-            prev = prev.previousElementSibling;
-            back++;
-          }
-
-          return {
-            turnId: `md_${idx}_${hashString(mdEl.textContent)}`,
-            containerEl,
-            contentEl: mdEl,
-            contentEls: [mdEl],
-            thinkingEl: null,
-            userContentEl,
-            actionBarEl,
-            isStreaming: Boolean(mdEl.closest('.result-streaming'))
-          };
-        });
-      }
-
-      // Strategy C: Fallback via visible assistant action bars (explicitly skipping user-message bars)
-      const actionButtons = Array.from(rootScope.querySelectorAll('button')).filter(isTurnActionButton);
-      const barSet = new Set();
-      const bars = [];
-      for (const btn of actionButtons) {
-        const bar = findActionBarIn(btn.parentElement?.parentElement || btn.parentElement);
-        if (bar && !barSet.has(bar)) {
-          barSet.add(bar);
-          bars.push(bar);
         }
-      }
 
-      return bars
-        .map((bar, idx) => {
-          let container = bar.parentElement;
-          let steps = 0;
-          while (container && container !== rootScope && steps < 8) {
-            const otherBars = bars.filter((b) => b !== bar && container.contains(b));
-            if (otherBars.length > 0) break;
-            if ((container.textContent || '').trim().length > 20) {
-              const p = container.parentElement;
-              if (
-                p &&
-                p !== rootScope &&
-                !p.hasAttribute('data-turn-transcript') &&
-                bars.filter((b) => b !== bar && p.contains(b)).length === 0 &&
-                (p.textContent || '').trim().length <= (container.textContent || '').trim().length + 40
-              ) {
-                container = p;
-                steps++;
-                continue;
+        return bars
+          .map((bar, idx) => {
+            let container = bar.parentElement;
+            let steps = 0;
+            while (container && container !== rootScope && steps < 8) {
+              const otherBars = bars.filter((b) => b !== bar && container.contains(b));
+              if (otherBars.length > 0) break;
+              if ((container.textContent || '').trim().length > 20) {
+                const p = container.parentElement;
+                if (
+                  p &&
+                  p !== rootScope &&
+                  !p.hasAttribute('data-turn-transcript') &&
+                  bars.filter((b) => b !== bar && p.contains(b)).length === 0 &&
+                  (p.textContent || '').trim().length <= (container.textContent || '').trim().length + 40
+                ) {
+                  container = p;
+                  steps++;
+                  continue;
+                }
+                break;
               }
-              break;
+              container = container.parentElement;
+              steps++;
             }
-            container = container.parentElement;
-            steps++;
-          }
-          if (!container || container === rootScope) return null;
-          const contentEl = findContentNodeIn(container, bar);
-          let userContentEl = null;
-          const prev = container.previousElementSibling;
-          if (prev && !bars.some((b) => prev.contains(b)) && (prev.textContent || '').trim().length > 0) {
-            userContentEl = prev;
-          }
-          return {
-            turnId: `bar_${idx}_${hashString(contentEl.textContent)}`,
-            containerEl: container,
-            contentEl,
-            contentEls: [contentEl],
-            thinkingEl: null,
-            userContentEl,
-            actionBarEl: bar,
-            isStreaming: false
-          };
-        })
-        .filter(Boolean);
+            if (!container || container === rootScope) return null;
+            const contentEl = findContentNodeIn(container, bar);
+            let userContentEl = null;
+            const prev = container.previousElementSibling;
+            if (prev && !bars.some((b) => prev.contains(b)) && (prev.textContent || '').trim().length > 0) {
+              userContentEl = prev;
+            }
+            return {
+              turnId: `bar_${idx}_${hashString(contentEl.textContent)}`,
+              strategy: 'actionbar',
+              containerEl: container,
+              contentEl,
+              contentEls: [contentEl],
+              thinkingEl: null,
+              userContentEl,
+              actionBarEl: bar,
+              isStreaming: false
+            };
+          })
+          .filter(Boolean);
+      };
+
+      const mainEl = document.querySelector('main');
+      const inMain = mainEl ? scanScope(mainEl) : [];
+      if (inMain.length > 0) return inMain;
+      return scanScope(document.body);
+    },
+    getDiagnostics() {
+      const root = document.querySelector('main') || document.body;
+      const turns = this.getAssistantTurns();
+      return {
+        platform: this.id,
+        urlPattern: location.pathname.replace(/[0-9a-f-]{12,}/gi, '<id>'),
+        hasMain: Boolean(document.querySelector('main')),
+        counts: {
+          transcript: root ? root.querySelectorAll('[data-turn-transcript]').length : 0,
+          assistantKey: root ? root.querySelectorAll('[data-transcript-key^="assistant-message-"]').length : 0,
+          article: root ? root.querySelectorAll('article').length : 0,
+          markdown: root ? root.querySelectorAll('.markdown, .prose').length : 0,
+          turnActionControls: root ? root.querySelectorAll('.turn-action-controls').length : 0
+        },
+        detectedTurns: turns.map((t) => ({
+          strategy: t.strategy || 'unknown',
+          hasUser: Boolean(t.userContentEl),
+          hasActionBar: Boolean(t.actionBarEl),
+          containerTag: t.containerEl ? t.containerEl.tagName : '',
+          isStreaming: Boolean(t.isStreaming)
+        }))
+      };
     },
     getAllTurns() {
       const rootScope = document.querySelector('main') || document.body;

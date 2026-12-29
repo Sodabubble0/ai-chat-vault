@@ -3,34 +3,53 @@
 
   const BTN_STYLES = `
     :host {
-      display: inline-flex;
-      align-items: center;
-      flex-shrink: 0;
-      position: relative;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-      vertical-align: middle;
-      margin-left: 6px;
-      z-index: 20;
+      display: inline-flex !important;
+      align-items: center !important;
+      flex-shrink: 0 !important;
+      position: relative !important;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif !important;
+      vertical-align: middle !important;
+      visibility: visible !important;
+      opacity: 1 !important;
+      pointer-events: auto !important;
+      z-index: 20 !important;
     }
     .wrap {
       display: inline-flex;
       align-items: center;
       border-radius: 999px;
-      border: 1px solid rgba(128, 128, 128, 0.28);
-      background: rgba(128, 128, 128, 0.08);
-      color: inherit;
+      border: 1px solid rgba(15, 23, 42, 0.16);
+      background: rgba(255, 255, 255, 0.92);
+      color: #374151;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
       overflow: visible;
       position: relative;
-      transition: border-color 0.15s, background 0.15s;
+      transition: border-color 0.15s, background 0.15s, color 0.15s, box-shadow 0.15s;
+    }
+    .wrap.theme-dark {
+      border-color: rgba(255, 255, 255, 0.2);
+      background: rgba(39, 39, 42, 0.92);
+      color: #e4e4e7;
     }
     .wrap:hover {
       border-color: #10a37f;
       background: rgba(16, 163, 127, 0.1);
+      color: #0f766e;
+    }
+    .wrap.theme-dark:hover {
+      border-color: #34d399;
+      background: rgba(16, 163, 127, 0.22);
+      color: #6ee7b7;
     }
     .wrap.saved {
       border-color: rgba(16, 163, 127, 0.55);
-      background: rgba(16, 163, 127, 0.14);
-      color: #10a37f;
+      background: rgba(16, 163, 127, 0.12);
+      color: #0d9488;
+    }
+    .wrap.theme-dark.saved {
+      border-color: rgba(52, 211, 153, 0.55);
+      background: rgba(16, 163, 127, 0.22);
+      color: #6ee7b7;
     }
     button {
       border: none;
@@ -239,7 +258,7 @@
     }
   });
 
-  NS.createTurnButton = function ({ isSaved, onSaveQa, onSaveAnswer, onSaveConversation, onOpenLibrary }) {
+  NS.createTurnButton = function ({ isSaved, theme = 'light', onSaveQa, onSaveAnswer, onSaveConversation, onOpenLibrary }) {
     const host = document.createElement('span');
     host.className = 'ai-vault-injected';
     host.setAttribute('data-ai-vault-ui', '1');
@@ -249,7 +268,7 @@
     style.textContent = BTN_STYLES;
 
     const wrap = document.createElement('div');
-    wrap.className = `wrap${isSaved ? ' saved' : ''}`;
+    wrap.className = `wrap${theme === 'dark' ? ' theme-dark' : ''}${isSaved ? ' saved' : ''}`;
 
     const mainBtn = document.createElement('button');
     mainBtn.type = 'button';
@@ -341,7 +360,11 @@
       openMenuRef = willOpen ? menu : null;
     });
 
-    return { host, setState };
+    function setTheme(nextTheme) {
+      wrap.classList.toggle('theme-dark', nextTheme === 'dark');
+    }
+
+    return { host, setState, setTheme };
   };
 
   let activeToastHost = null;

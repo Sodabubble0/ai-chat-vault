@@ -47,6 +47,87 @@ import {
 } from './native-bridge.js';
 import { generateStandaloneHtml } from './html-exporter.js';
 
+const SAVED_KEYS_CACHE_KEY = 'ai_vault_saved_keys_cache_v1';
+
+async function readSavedKeysCache() {
+  try {
+    if (!chrome?.storage?.local) return null;
+    const data = await chrome.storage.local.get(SAVED_KEYS_CACHE_KEY);
+    const cache = data && data[SAVED_KEYS_CACHE_KEY];
+    if (cache && cache.initialized && cache.keys && typeof cache.keys === 'object') {
+      return cache;
+    }
+  } catch (_) {}
+  return null;
+}
+
+async function writeSavedKeysCache(keysMap, storageScope = '') {
+  try {
+    if (!chrome?.storage?.local) return;
+    await chrome.storage.local.set({
+      [SAVED_KEYS_CACHE_KEY]: {
+        initialized: true,
+        scope: storageScope,
+        updatedAt: Date.now(),
+        keys: keysMap || {}
+      }
+    });
+  } catch (_) {}
+}
+
+async function invalidateSavedKeysCache() {
+  try {
+    if (!chrome?.storage?.local) return;
+    await chrome.storage.local.remove(SAVED_KEYS_CACHE_KEY);
+  } catch (_) {}
+}
+
+async function upsertSavedKeysCache(sourceKey, id) {
+  if (!sourceKey || !id) return;
+  try {
+    const cache = await readSavedKeysCache();
+    if (!cache) return;
+    cache.keys[sourceKey] = id;
+    cache.updatedAt = Date.now();
+    await chrome.storage.local.set({ [SAVED_KEYS_CACHE_KEY]: cache });
+  } catch (_) {}
+}
+
+async function removeSavedKeysCacheById(id) {
+  if (!id) return;
+  try {
+    const cache = await readSavedKeysCache();
+    if (!cache) return;
+    let changed = false;
+    for (const [k, v] of Object.entries(cache.keys)) {
+      if (v === id) {
+        delete cache.keys[k];
+        changed = true;
+      }
+    }
+    if (changed) {
+      cache.updatedAt = Date.now();
+      await chrome.storage.local.set({ [SAVED_KEYS_CACHE_KEY]: cache });
+    }
+  } catch (_) {}
+}
+
+function filterKeysByPrefix(keysMap, prefix = '') {
+  if (!prefix) return { ...(keysMap || {}) };
+  const out = {};
+  for (const [k, v] of Object.entries(keysMap || {})) {
+    if (k.startsWith(prefix)) out[k] = v;
+  }
+  return out;
+}
+
+function getStorageScope(status) {
+  if (!status) return 'browser';
+  if (status.mode === 'native') return `native:${status.nativePath || ''}`;
+  if (status.mode === 'folder') return `folder:${status.folderName || ''}`;
+  return 'browser';
+}
+
 function pathBasename(p) {
   const cleaned = String(p || '').replace(/[\\/]+$/, '');
   const parts = cleaned.split(/[\\/]/);
@@ -261,6 +342,7 @@ export async function configureNativeStorage(baseDir, { migrateExisting = true, 
     }
   }
 
+  await invalidateSavedKeysCache();
   return { config, migrated, existingCount: check.existingCount || 0 };
 }
 
@@ -302,6 +384,7 @@ export async function selectCustomStorageFolder({ migrateExisting = true } = {})
     const res = await flushBrowserItemsToFolder(handle, true);
     migrated = res.migrated || 0;
   }
+  await invalidateSavedKeysCache();
   return { handle, config, migrated };
 }
 
@@ -319,6 +402,7 @@ export async function unlockLocalFolder() {
 export async function switchToBrowserStorage() {
   await clearDirHandle();
   await saveStorageConfig({ mode: 'browser', folderName: '', nativePath: '' });
+  await invalidateSavedKeysCache();
   return true;
 }
 
@@ -354,8 +438,10 @@ export async function vaultSaveFavorite(payload) {
     if (!res || !res.ok) {
       throw new Error((res && res.error) || '本地桥接写入失败');
     }
+    const finalRec = { ...record, ...(res.meta || {}) };
+    await upsertSavedKeysCache(finalRec.sourceKey, finalRec.id);
     return {
-      record: { ...record, ...(res.meta || {}) },
+      record: finalRec,
       isUpdate: Boolean(res.isUpdate),
       storageMode: 'native',
       folderName: status.nativePath,
@@ -374,6 +460,7 @@ export async function vaultSaveFavorite(payload) {
         saveHtmlCopy: status.saveHtmlCopy,
         oldHtmlFilename: existing ? existing.htmlFilename : ''
       });
+      await upsertSavedKeysCache(saved.sourceKey, saved.id);
       return {
         record: saved,
         isUpdate: Boolean(existing),
@@ -384,6 +471,7 @@ export async function vaultSaveFavorite(payload) {
     }
 
     const staged = await saveBrowserFavorite(payload);
+    await upsertSavedKeysCache(staged.record.sourceKey, staged.record.id);
     return {
       record: staged.record,
       isUpdate: staged.isUpdate,
@@ -394,6 +482,7 @@ export async function vaultSaveFavorite(payload) {
   }
 
   const res = await saveBrowserFavorite(payload);
+  await upsertSavedKeysCache(res.record.sourceKey, res.record.id);
   return {
     record: res.record,
     isUpdate: res.isUpdate,
@@ -463,6 +552,7 @@ export async function vaultDeleteFavorite(id) {
   try {
     await deleteBrowserFavorite(id);
   } catch (_) {}
+  await removeSavedKeysCacheById(id);
   return true;
 }
 
@@ -473,8 +563,17 @@ export async function vaultListFavorites(filters = {}) {
     try {
       const res = await nativeListItems(status.nativePath, filters);
       if (res && res.ok) {
+        const items = res.items || [];
+        // Self-heal the saved-keys cache whenever an unfiltered list is loaded
+        if (!filters || Object.keys(filters).length === 0) {
+          const map = {};
+          for (const it of items) {
+            if (it && it.sourceKey && it.id) map[it.sourceKey] = it.id;
+          }
+          await writeSavedKeysCache(map, getStorageScope(status));
+        }
         return {
-          items: res.items || [],
+          items,
           needsPermission: false,
           nativeDisconnected: false,
           status: { ...status, nativeAvailable: true, permission: 'granted' }
@@ -526,20 +625,36 @@ export async function vaultListFavorites(filters = {}) {
 
 export async function vaultGetSavedKeysByPrefix(prefix = '') {
   const status = await getStorageStatus();
+  const scope = getStorageScope(status);
+
+  // Fast path: serve from chrome.storage.local cache without spawning Python on every page visit!
+  const cached = await readSavedKeysCache();
+  if (cached && cached.scope === scope) {
+    return filterKeysByPrefix(cached.keys, prefix);
+  }
+
+  // Cold cache: hydrate once from active storage backend, then cache
   if (status.mode === 'native' && status.nativePath) {
     try {
-      const res = await nativeGetSavedKeys(status.nativePath, prefix);
-      if (res && res.ok) return res.keys || {};
+      const res = await nativeGetSavedKeys(status.nativePath, '');
+      if (res && res.ok) {
+        const allKeys = res.keys || {};
+        await writeSavedKeysCache(allKeys, scope);
+        return filterKeysByPrefix(allKeys, prefix);
+      }
     } catch (_) {}
     return {};
   }
-  const merged = await getBrowserSavedKeysByPrefix(prefix);
+  const merged = await getBrowserSavedKeysByPrefix('');
   if (status.mode === 'folder' && status.permission === 'granted') {
     const handle = await getStoredDirHandle();
-    const folderKeys = await getFolderSavedKeysByPrefix(handle, prefix);
-    return { ...merged, ...folderKeys };
+    const folderKeys = await getFolderSavedKeysByPrefix(handle, '');
+    const allKeys = { ...merged, ...folderKeys };
+    await writeSavedKeysCache(allKeys, scope);
+    return filterKeysByPrefix(allKeys, prefix);
   }
-  return merged;
+  await writeSavedKeysCache(merged, scope);
+  return filterKeysByPrefix(merged, prefix);
 }
 
 export async function vaultGetFavoriteBySourceKey(sourceKey) {

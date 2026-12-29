@@ -19,11 +19,28 @@
     </header>
 
     <div class="page-card" id="pageCard" style="display:none;">
-      <div class="page-card-info">
-        <span class="dot" id="platformDot"></span>
-        <span id="pagePlatformText">已连接 ChatGPT</span>
+      <div class="page-card-top">
+        <div class="page-card-info">
+          <span class="dot" id="platformDot"></span>
+          <span id="pagePlatformText">已连接 ChatGPT</span>
+        </div>
+        <div class="page-card-tools">
+          <button class="mini-link-btn" id="rescanBtn" title="重新扫描并修复页面上的收藏按钮">刷新按钮</button>
+          <span class="mini-sep">·</span>
+          <button class="mini-link-btn" id="copyDiagBtn" title="复制页面结构诊断信息（不含聊天内容）">复制诊断</button>
+        </div>
       </div>
-      <button class="btn btn-secondary" id="captureConvBtn">收藏整篇对话</button>
+      <div class="page-card-actions">
+        <button class="btn btn-accent-soft" id="captureLatestBtn">★ 收藏最新回答</button>
+        <button class="btn btn-secondary" id="captureConvBtn">收藏整篇对话</button>
+      </div>
+    </div>
+
+    <div class="page-card page-card-warn" id="pageDisconnectCard" style="display:none;">
+      <div class="page-card-info warn-text">
+        <span>⚠ 当前 AI 页面未连接插件脚本（插件更新后需刷新一次）</span>
+      </div>
+      <button class="btn btn-warn" id="reloadTabBtn">刷新页面</button>
     </div>
 
     <div class="storage-bar" id="storageBar">

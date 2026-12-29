@@ -10,22 +10,59 @@ let dbPromise = null;
 function openDB() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = (event) => {
-      const db = event.target.result;
-      if (!db.objectStoreNames.contains(STORE_FAVORITES)) {
-        const store = db.createObjectStore(STORE_FAVORITES, { keyPath: 'id' });
-        store.createIndex('sourceKey', 'sourceKey', { unique: false });
-        store.createIndex('platform', 'platform', { unique: false });
-        store.createIndex('createdAt', 'createdAt', { unique: false });
-        store.createIndex('updatedAt', 'updatedAt', { unique: false });
-      }
-      if (!db.objectStoreNames.contains(STORE_SETTINGS)) {
-        db.createObjectStore(STORE_SETTINGS, { keyPath: 'key' });
-      }
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      dbPromise = null;
+      reject(new Error('本地数据库打开超时'));
+    }, 8000);
+
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(val);
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+
+    try {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = (event) => {
+        const db = event.target.result;
+        if (!db.objectStoreNames.contains(STORE_FAVORITES)) {
+          const store = db.createObjectStore(STORE_FAVORITES, { keyPath: 'id' });
+          store.createIndex('sourceKey', 'sourceKey', { unique: false });
+          store.createIndex('platform', 'platform', { unique: false });
+          store.createIndex('createdAt', 'createdAt', { unique: false });
+          store.createIndex('updatedAt', 'updatedAt', { unique: false });
+        }
+        if (!db.objectStoreNames.contains(STORE_SETTINGS)) {
+          db.createObjectStore(STORE_SETTINGS, { keyPath: 'key' });
+        }
+      };
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onclose = () => {
+          dbPromise = null;
+        };
+        db.onversionchange = () => {
+          try { db.close(); } catch (_) {}
+          dbPromise = null;
+        };
+        finish(resolve, db);
+      };
+      req.onerror = () => {
+        dbPromise = null;
+        finish(reject, req.error || new Error('打开本地数据库失败'));
+      };
+      req.onblocked = () => {
+        dbPromise = null;
+        finish(reject, new Error('本地数据库被其他标签页锁定，请重试'));
+      };
+    } catch (err) {
+      dbPromise = null;
+      finish(reject, err);
+    }
   });
   return dbPromise;
 }
