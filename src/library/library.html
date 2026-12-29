@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 个人知识库 - 本地高保真笔记本</title>
+  <link rel="icon" type="image/png" href="../../assets/icons/icon48.png" />
+  <link rel="stylesheet" href="../../assets/katex/katex.min.css" />
+  <link rel="stylesheet" href="library.css" />
+</head>
+<body>
+  <div class="yuque-shell" id="appShell">
+    <!-- ==================== Left Sidebar (Knowledge Base Directory Tree) ==================== -->
+    <aside class="kb-sidebar" id="kbSidebar">
+      <div class="kb-sidebar-top">
+        <div class="kb-brand">
+          <img src="../../assets/icons/icon48.png" alt="Logo" class="kb-logo" />
+          <div class="kb-brand-info">
+            <div class="kb-brand-name">AI 个人知识库</div>
+            <div class="kb-brand-sub" id="totalDocsBadge">0 篇文档</div>
+          </div>
+        </div>
+        <div class="kb-top-btns">
+          <button class="icon-btn" id="themeToggleBtn" title="切换亮色 / 暗色模式">☾</button>
+          <button class="icon-btn" id="collapseSidebarBtn" title="收起左侧目录">◧</button>
+        </div>
+      </div>
+
+      <!-- Search + New Doc/Folder Row -->
+      <div class="kb-search-row">
+        <div class="kb-search-box">
+          <span class="kb-search-icon">🔍</span>
+          <input type="search" id="searchInput" placeholder="搜索文档、公式、标签..." />
+          <span class="kb-shortcut-hint">Ctrl+J</span>
+        </div>
+        <div class="dropdown-wrap">
+          <button class="kb-add-btn" id="sidebarAddBtn" title="新建文档或目录">+</button>
+          <div class="dropdown-menu align-right" id="sidebarAddMenu">
+            <button type="button" class="dropdown-item" id="newBlankNoteBtn">📄 新建空白文档</button>
+            <button type="button" class="dropdown-item" id="newRootFolderBtn">📁 新建目录文件夹</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- View Tabs: Directory Tree vs Filter View -->
+      <div class="kb-view-tabs">
+        <button class="kb-tab active" id="tabTreeBtn" data-view="tree">目录</button>
+        <button class="kb-tab" id="tabFilterBtn" data-view="filter">筛选与标签</button>
+      </div>
+
+      <!-- Sidebar Scroll Area -->
+      <div class="kb-sidebar-scroll">
+        <!-- Tree View -->
+        <div id="treeViewPanel">
+          <div class="tree-section-bar">
+            <span>知识库目录</span>
+            <div class="tree-section-actions">
+              <button class="mini-icon-btn" id="expandAllFoldersBtn" title="展开全部目录">⊞</button>
+              <button class="mini-icon-btn" id="collapseAllFoldersBtn" title="收起全部目录">⊟</button>
+            </div>
+          </div>
+          <div class="dir-tree" id="dirTreeRoot"></div>
+        </div>
+
+        <!-- Filter & Tag View -->
+        <div id="filterViewPanel" style="display:none;">
+          <div class="nav-group">
+            <button class="nav-item active" data-filter-type="quick" data-value="all">
+              <span>📚 全部文档</span>
+              <span class="nav-count" id="countAll">0</span>
+            </button>
+            <button class="nav-item" data-filter-type="quick" data-value="starred">
+              <span>★ 我的星标</span>
+              <span class="nav-count" id="countStarred">0</span>
+            </button>
+          </div>
+
+          <div class="nav-section-title">按内容特征</div>
+          <div class="nav-group">
+            <button class="nav-item" data-filter-type="feature" data-value="hasMath">
+              <span>∑ 含 LaTeX 公式</span>
+              <span class="nav-count" id="countMath">0</span>
+            </button>
+            <button class="nav-item" data-filter-type="feature" data-value="hasSvg">
+              <span>◈ 含流程图 / SVG</span>
+              <span class="nav-count" id="countSvg">0</span>
+            </button>
+            <button class="nav-item" data-filter-type="feature" data-value="hasCode">
+              <span>&lt;/&gt; 含代码块</span>
+              <span class="nav-count" id="countCode">0</span>
+            </button>
+            <button class="nav-item" data-filter-type="feature" data-value="hasImage">
+              <span>🖼 含图片 / 图表</span>
+              <span class="nav-count" id="countImage">0</span>
+            </button>
+          </div>
+
+          <div class="nav-section-title">按来源平台</div>
+          <div class="nav-group" id="platformNav"></div>
+
+          <div class="nav-section-title">标签</div>
+          <div class="tag-cloud" id="tagCloud"><span class="muted-hint">暂无标签</span></div>
+
+          <div class="nav-section-title">筛选结果</div>
+          <div class="filtered-doc-list" id="filteredDocList"></div>
+        </div>
+      </div>
+
+      <!-- Bottom Storage + Backup + Word Count -->
+      <div class="kb-sidebar-footer">
+        <div class="storage-card" id="storageCard">
+          <div class="storage-card-row">
+            <span class="storage-dot" id="storageDot"></span>
+            <span class="storage-label" id="storageLabel">存储位置：加载中...</span>
+          </div>
+          <div class="storage-card-btns">
+            <button class="storage-action-btn" id="openStorageModalBtn">存储设置</button>
+            <button class="storage-action-btn icon-only" id="openExplorerBtn" style="display:none;" title="在文件资源管理器中打开">📂</button>
+          </div>
+        </div>
+        <div class="footer-bottom-bar">
+          <span class="word-count-pill" id="wordCountStatus">0 字</span>
+          <div class="footer-backup-btns">
+            <button class="text-link-btn" id="backupExportBtn" title="导出全库 JSON 备份">备份</button>
+            <span class="sep-dot">·</span>
+            <button class="text-link-btn" id="backupImportBtn" title="导入 JSON 备份恢复">导入</button>
+            <input type="file" id="backupFileInput" accept=".json,application/json" style="display:none" />
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ==================== Center Workspace (Yuque Topbars + Canvas) ==================== -->
+    <main class="kb-main">
+      <!-- Permission Unlock Banner (for fallback browser folder mode) -->
+      <div class="auth-banner" id="authBanner" style="display:none;">
+        <div class="auth-banner-text">
+          <strong>🔒 需要重新授权本地文件夹</strong>：请点击授权访问 <code id="authBannerFolder"></code>。
+        </div>
+        <button class="btn-primary small" id="unlockFolderBtn">一键授权访问文件夹</button>
+      </div>
+
+      <!-- Empty Welcome State -->
+      <div class="reader-empty" id="readerEmpty">
+        <div class="empty-card">
+          <img src="../../assets/icons/icon128.png" alt="Logo" class="empty-logo" />
+          <h2>欢迎来到 AI 个人知识库</h2>
+          <p>
+            在 <strong>ChatGPT / DeepSeek / Claude / Gemini</strong> 中一键收藏高保真问答，
+            或直接新建个人笔记，以类语雀文档的形式自由编辑、加粗高亮、插入 <strong>LaTeX 数学公式</strong> 与 <strong>Mermaid 流程图</strong>。
+          </p>
+          <div class="empty-tips">
+            <div>✓ 默认清爽「阅读模式」，点击右上角「编辑」进入语雀风格富文本编辑</div>
+            <div>✓ 离线支持 KaTeX 公式编辑与 Mermaid Markdown 流程图实时预览</div>
+            <div>✓ 永久直存本地硬盘目录，每次编辑自动同步更新独立离线 <code>.html</code></div>
+          </div>
+          <div class="empty-actions">
+            <button class="btn-primary" id="emptyNewNoteBtn">📄 新建一篇空白笔记</button>
+            <button class="btn-outline" id="loadSampleBtn">✨ 加载一篇演示文档（含公式 + 流程图）</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Active Document View -->
+      <div class="doc-workspace" id="docWorkspace" style="display:none;">
+        <!-- Top Header Bar (Row 1: Breadcrumb, Save State, Mode Switch, Actions) -->
+        <header class="doc-topbar">
+          <div class="doc-topbar-left">
+            <button class="icon-btn" id="expandSidebarBtn" style="display:none;" title="展开左侧目录">◧</button>
+            <span class="doc-breadcrumb" id="docBreadcrumb">个人知识库</span>
+            <span class="save-status-pill" id="saveStatusPill">已加载本地文档</span>
+          </div>
+
+          <div class="doc-topbar-right">
+            <!-- Read Mode Actions -->
+            <div class="action-group" id="readModeActions">
+              <button class="btn-tool" id="starBtn" title="星标">☆</button>
+              <button class="btn-tool" id="toggleMetaBtn" title="管理标签、目录与备注">🏷 属性</button>
+              <button class="btn-tool" id="exportHtmlBtn" title="导出独立离线 .html">⬇ HTML</button>
+              <button class="btn-tool" id="exportMdBtn" title="导出 Markdown">MD</button>
+              <button class="btn-tool" id="printBtn" title="打印 / PDF">打印</button>
+              <a class="btn-tool" id="sourceUrlLink" href="#" target="_blank" rel="noopener noreferrer" title="打开原 AI 对话">原对话 ↗</a>
+              <button class="btn-tool danger" id="deleteBtn" title="删除此文档">删除</button>
+              <button class="btn-primary small" id="enterEditBtn">✎ 编辑</button>
+            </div>
+
+            <!-- Edit Mode Actions -->
+            <div class="action-group" id="editModeActions" style="display:none;">
+              <button class="btn-tool" id="restoreOriginalBtn" style="display:none;" title="还原为从 AI 网页抓取时的原始内容">↺ 还原 AI 原版</button>
+              <button class="btn-tool" id="cancelEditBtn" title="放弃未保存更改并退出编辑">退出</button>
+              <button class="btn-primary small" id="finishEditBtn" title="保存并切换回阅读模式 (Ctrl+S)">✓ 保存完成</button>
+            </div>
+
+            <button class="icon-btn" id="toggleTocBtn" title="显示 / 隐藏右侧大纲">☰</button>
+          </div>
+        </header>
+
+        <!-- Yuque Formatting Toolbar (Row 2: Visible in Edit Mode Only) -->
+        <div class="editor-toolbar" id="editorToolbar" style="display:none;">
+          <!-- Green + Insert Button -->
+          <div class="dropdown-wrap">
+            <button type="button" class="tb-insert-plus" id="tbInsertPlusBtn" title="插入图表、公式、代码块、表格等 (也可输入 / 唤起)">+</button>
+            <div class="dropdown-menu" id="tbInsertMenu">
+              <button type="button" class="dropdown-item" data-insert="mermaid">◈ 插入 Mermaid 流程图 / 架构图</button>
+              <button type="button" class="dropdown-item" data-insert="math">∑ 插入 LaTeX 数学公式</button>
+              <button type="button" class="dropdown-item" data-insert="code">&lt;/&gt; 插入代码块</button>
+              <button type="button" class="dropdown-item" data-insert="table">⊞ 插入表格</button>
+              <button type="button" class="dropdown-item" data-insert="callout">💡 插入高亮提示块 (Callout)</button>
+              <button type="button" class="dropdown-item" data-insert="todo">☑ 插入待办任务清单</button>
+              <button type="button" class="dropdown-item" data-insert="image">🖼 插入本地图片</button>
+              <button type="button" class="dropdown-item" data-insert="hr">— 插入分割线</button>
+            </div>
+          </div>
+
+          <span class="tb-sep"></span>
+
+          <button type="button" class="tb-btn" data-cmd="undo" title="撤销 (Ctrl+Z)">↶</button>
+          <button type="button" class="tb-btn" data-cmd="redo" title="重做 (Ctrl+Y)">↷</button>
+          <button type="button" class="tb-btn" data-cmd="removeFormat" title="清除格式">Tx</button>
+
+          <span class="tb-sep"></span>
+
+          <select class="tb-select" id="tbHeadingSelect" title="段落与标题层级">
+            <option value="P">正文</option>
+            <option value="H1">标题 1</option>
+            <option value="H2">标题 2</option>
+            <option value="H3">标题 3</option>
+            <option value="H4">标题 4</option>
+          </select>
+
+          <span class="tb-sep"></span>
+
+          <button type="button" class="tb-btn" data-cmd="bold" title="加粗 (Ctrl+B)"><b>B</b></button>
+          <button type="button" class="tb-btn" data-cmd="italic" title="斜体 (Ctrl+I)"><i>I</i></button>
+          <button type="button" class="tb-btn" data-cmd="strikeThrough" title="删除线"><s>S</s></button>
+          <button type="button" class="tb-btn" data-cmd="underline" title="下划线 (Ctrl+U)"><u>U</u></button>
+          <button type="button" class="tb-btn" data-action="inlineCode" title="行内代码 (Ctrl+E)">&lt;/&gt;</button>
+
+          <span class="tb-sep"></span>
+
+          <!-- Text Color Picker -->
+          <div class="dropdown-wrap">
+            <button type="button" class="tb-btn tb-color-btn" id="tbForeColorBtn" title="文字颜色">
+              <span class="color-letter">A</span><span class="color-bar" id="foreColorBar" style="background:#ef4444;"></span>
+            </button>
+            <div class="dropdown-menu color-palette" id="foreColorMenu">
+              <div class="palette-title">文字颜色</div>
+              <div class="swatch-grid">
+                <button type="button" class="swatch" data-forecolor="inherit" title="默认">默认</button>
+                <button type="button" class="swatch" data-forecolor="#111827" style="background:#111827;"></button>
+                <button type="button" class="swatch" data-forecolor="#6b7280" style="background:#6b7280;"></button>
+                <button type="button" class="swatch" data-forecolor="#dc2626" style="background:#dc2626;"></button>
+                <button type="button" class="swatch" data-forecolor="#d97706" style="background:#d97706;"></button>
+                <button type="button" class="swatch" data-forecolor="#059669" style="background:#059669;"></button>
+                <button type="button" class="swatch" data-forecolor="#2563eb" style="background:#2563eb;"></button>
+                <button type="button" class="swatch" data-forecolor="#7c3aed" style="background:#7c3aed;"></button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Highlight / Background Color Picker -->
+          <div class="dropdown-wrap">
+            <button type="button" class="tb-btn tb-color-btn" id="tbHighlightBtn" title="荧光笔高亮">
+              <span class="color-letter">🖍</span><span class="color-bar" id="hlColorBar" style="background:#fef08a;"></span>
+            </button>
+            <div class="dropdown-menu color-palette" id="hlColorMenu">
+              <div class="palette-title">荧光笔高亮</div>
+              <div class="swatch-grid">
+                <button type="button" class="swatch" data-hlcolor="transparent" title="无高亮">清除</button>
+                <button type="button" class="swatch" data-hlcolor="#fef08a" style="background:#fef08a;" title="暖黄高亮"></button>
+                <button type="button" class="swatch" data-hlcolor="#bbf7d0" style="background:#bbf7d0;" title="薄荷绿高亮"></button>
+                <button type="button" class="swatch" data-hlcolor="#bfdbfe" style="background:#bfdbfe;" title="天空蓝高亮"></button>
+                <button type="button" class="swatch" data-hlcolor="#fbcfe8" style="background:#fbcfe8;" title="柔粉高亮"></button>
+                <button type="button" class="swatch" data-hlcolor="#e9d5ff" style="background:#e9d5ff;" title="淡紫高亮"></button>
+                <button type="button" class="swatch" data-hlcolor="#fed7aa" style="background:#fed7aa;" title="柔橙高亮"></button>
+                <button type="button" class="swatch" data-hlcolor="#e5e7eb" style="background:#e5e7eb;" title="浅灰高亮"></button>
+              </div>
+            </div>
+          </div>
+
+          <span class="tb-sep"></span>
+
+          <button type="button" class="tb-btn" data-cmd="insertUnorderedList" title="无序列表">•≡</button>
+          <button type="button" class="tb-btn" data-cmd="insertOrderedList" title="有序列表">1.</button>
+          <button type="button" class="tb-btn" data-insert="todo" title="待办任务清单">☑</button>
+          <button type="button" class="tb-btn" data-action="blockquote" title="引用块">“</button>
+          <button type="button" class="tb-btn" data-action="link" title="插入链接">🔗</button>
+          <button type="button" class="tb-btn" data-insert="hr" title="分割线">—</button>
+
+          <span class="tb-sep"></span>
+
+          <button type="button" class="tb-btn tb-pill-btn" data-insert="math" title="插入 LaTeX 数学公式">∑ 公式</button>
+          <button type="button" class="tb-btn tb-pill-btn" data-insert="mermaid" title="插入 Mermaid Markdown 流程图/架构图">◈ 图表</button>
+          <button type="button" class="tb-btn tb-pill-btn" data-insert="table" title="插入表格">⊞ 表格</button>
+          <button type="button" class="tb-btn tb-pill-btn" data-insert="callout" title="插入高亮提示块">💡 提示块</button>
+          <input type="file" id="insertImageInput" accept="image/*" style="display:none" />
+        </div>
+
+        <!-- Collapsible Metadata & Tags Panel -->
+        <div class="meta-editor" id="metaEditor" style="display:none;">
+          <div class="editor-grid">
+            <div class="editor-field">
+              <label>所属目录</label>
+              <select id="editFolderSelect"></select>
+            </div>
+            <div class="editor-field">
+              <label>标签（逗号或空格分隔）</label>
+              <input type="text" id="editTagsInput" placeholder="例如：科研, RSI, 组会" />
+            </div>
+            <div class="editor-field full">
+              <label>顶部摘要 / 个人备注</label>
+              <textarea id="editNoteInput" rows="2" placeholder="记录思考要点或延伸阅读..."></textarea>
+            </div>
+          </div>
+          <div class="editor-actions">
+            <button class="btn-outline small" id="cancelMetaBtn">收起</button>
+            <button class="btn-primary small" id="saveMetaBtn">保存属性</button>
+          </div>
+        </div>
+
+        <!-- Body Container (Document Canvas + Right Outline) -->
+        <div class="doc-body-area">
+          <div class="doc-scroll-canvas" id="docScrollCanvas">
+            <div class="doc-paper">
+              <div class="doc-title-section">
+                <div class="doc-meta-strip">
+                  <span class="platform-pill" id="detailPlatformPill">ChatGPT</span>
+                  <span class="mode-pill" id="detailModePill">问答对</span>
+                  <span class="detail-time" id="detailTime"></span>
+                </div>
+                <!-- Editable H1 Title (readonly in Read Mode, editable in Edit Mode) -->
+                <h1 class="doc-title-heading" id="detailTitle" contenteditable="false" spellcheck="false" data-placeholder="请输入文档标题..."></h1>
+                <div class="detail-tags-row" id="detailTagsRow"></div>
+                <div class="detail-note-box" id="detailNoteBox" style="display:none;">
+                  <div class="detail-note-label">个人备注</div>
+                  <div class="detail-note-text" id="detailNoteText"></div>
+                </div>
+              </div>
+
+              <!-- Read Mode Container -->
+              <div class="vault-thread" id="detailThread"></div>
+
+              <!-- Edit Mode WYSIWYG Canvas (mounted seamlessly when entering Edit Mode) -->
+              <div class="vault-prose editor-canvas" id="editorCanvas" contenteditable="true" spellcheck="false" style="display:none;" data-placeholder="输入正文内容，或输入 / 唤起快捷插入菜单（公式、Mermaid流程图、表格、代码块）..."></div>
+            </div>
+          </div>
+
+          <!-- Right Outline TOC (Yuque Style) -->
+          <aside class="kb-toc" id="kbToc">
+            <div class="toc-heading">大纲</div>
+            <nav class="toc-nav" id="readerTocNav">
+              <div class="toc-empty">暂无标题层级</div>
+            </nav>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Floating Slash Command Menu (triggered by typing '/' in Edit Mode) -->
+  <div class="slash-menu" id="slashMenu" style="display:none;">
+    <div class="slash-menu-header">快捷插入（↑↓选择 · Enter确认）</div>
+    <div class="slash-menu-list" id="slashMenuList"></div>
+  </div>
+
+  <!-- Floating Table Row/Col Mini Toolbar -->
+  <div class="table-float-bar" id="tableFloatBar" style="display:none;">
+    <button type="button" data-tbl="addRowBelow">+ 下方插行</button>
+    <button type="button" data-tbl="addColRight">+ 右侧插列</button>
+    <button type="button" data-tbl="delRow">- 删当前行</button>
+    <button type="button" data-tbl="delCol">- 删当前列</button>
+    <button type="button" data-tbl="delTable" class="danger">🗑 删表格</button>
+  </div>
+
+  <!-- ==================== Modal: Storage Location Settings ==================== -->
+  <div class="modal-backdrop" id="storageModal" style="display:none;">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3>📁 默认存储位置设置</h3>
+        <button class="icon-btn" id="closeStorageModalBtn" title="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="storage-status-box" id="modalStorageStatus"></div>
+
+        <div class="native-section">
+          <div class="native-section-header">
+            <span class="native-title">⚡ 永久直存模式（推荐 · 重启免授权 · 0 C盘占用）</span>
+            <span class="bridge-pill" id="bridgeStatusPill">检测中...</span>
+          </div>
+
+          <div id="nativeSetupGuide" class="native-guide" style="display:none;">
+            <p>首次使用需运行一次本地桥接注册脚本（无需管理员权限，零后台常驻进程）：</p>
+            <ol>
+              <li>打开插件目录，双击运行 <strong><code>安装本地存储桥接.bat</code></strong></li>
+              <li>备用插件 ID：<code id="extIdDisplay"></code> <button class="inline-link-btn" id="copyExtIdBtn">复制</button></li>
+              <li>运行完成后点击下方重新检测：</li>
+            </ol>
+            <button class="btn-outline small" id="recheckBridgeBtn">↻ 重新检测桥接状态</button>
+          </div>
+
+          <div id="nativePathConfig" class="native-path-box" style="display:none;">
+            <label class="field-label" for="nativePathInput">默认保存路径（可输入或浏览任意 D 盘 / E 盘文件夹）</label>
+            <div class="path-input-row">
+              <input type="text" id="nativePathInput" placeholder="例如：D:\AI收藏 或 E:\AI对话" />
+              <button class="btn-outline" id="nativeBrowseBtn" type="button">浏览...</button>
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="saveHtmlCopyCheckbox" checked />
+              <span>每次保存自动在 <code>html/</code> 子目录生成双击可看的独立离线 HTML</span>
+            </label>
+            <div class="modal-actions">
+              <button class="btn-primary" id="saveNativePathBtn">✓ 设为永久默认存储位置</button>
+              <button class="btn-outline" id="modalOpenExplorerBtn" style="display:none;">📂 打开文件夹</button>
+            </div>
+          </div>
+        </div>
+
+        <details class="alt-storage-details">
+          <summary>其他存储选项（临时浏览器文件夹 / 切回浏览器默认）</summary>
+          <div class="alt-storage-body">
+            <button class="btn-outline small" id="pickFolderBtn">使用浏览器文件夹选择（重启后需重新授权）</button>
+            <button class="btn-outline small" id="switchBrowserBtn" style="display:none;">切回浏览器默认存储（C 盘）</button>
+          </div>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Modal: Offline LaTeX Math Editor ==================== -->
+  <div class="modal-backdrop" id="mathModal" style="display:none;">
+    <div class="modal-box modal-lg">
+      <div class="modal-header">
+        <h3>∑ 编辑 LaTeX 数学公式（离线实时渲染）</h3>
+        <button class="icon-btn" id="closeMathModalBtn">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="math-toolbar-row">
+          <div class="math-mode-switch">
+            <label><input type="radio" name="mathDisplayMode" value="block" checked /> 独立块级公式 ($$...$$)</label>
+            <label><input type="radio" name="mathDisplayMode" value="inline" /> 行内公式 ($...$)</label>
+          </div>
+          <div class="math-snippets">
+            <button type="button" class="chip-btn" data-tex="\frac{a}{b}">分式</button>
+            <button type="button" class="chip-btn" data-tex="\sqrt{x}">根号</button>
+            <button type="button" class="chip-btn" data-tex="\sum_{i=1}^{n}">求和</button>
+            <button type="button" class="chip-btn" data-tex="\int_{a}^{b}">积分</button>
+            <button type="button" class="chip-btn" data-tex="\begin{pmatrix} a & b \\ c & d \end{pmatrix}">矩阵</button>
+            <button type="button" class="chip-btn" data-tex="\alpha, \beta, \theta">希腊字母</button>
+          </div>
+        </div>
+        <textarea id="mathTexInput" class="code-textarea" rows="4" placeholder="输入 LaTeX 源码，例如：\operatorname{Attention}(Q,K,V)=\operatorname{softmax}\left(\frac{QK^T}{\sqrt{d_k}}\right)V"></textarea>
+        <div class="preview-panel">
+          <div class="preview-label">实时渲染预览</div>
+          <div class="math-preview-box" id="mathPreviewBox"></div>
+        </div>
+        <div class="modal-footer-right">
+          <button class="btn-outline" id="cancelMathBtn">取消</button>
+          <button class="btn-primary" id="confirmMathBtn">✓ 插入 / 更新公式</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Modal: Offline Mermaid Diagram Editor ==================== -->
+  <div class="modal-backdrop" id="mermaidModal" style="display:none;">
+    <div class="modal-box modal-xl">
+      <div class="modal-header">
+        <h3>◈ Mermaid Markdown 图表编辑器（离线矢量渲染）</h3>
+        <button class="icon-btn" id="closeMermaidModalBtn">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="mermaid-templates-row">
+          <span class="muted-hint">快速模板：</span>
+          <button type="button" class="chip-btn" data-tpl="flowchart">流程图</button>
+          <button type="button" class="chip-btn" data-tpl="sequence">时序图</button>
+          <button type="button" class="chip-btn" data-tpl="mindmap">思维导图</button>
+          <button type="button" class="chip-btn" data-tpl="class">类图</button>
+          <button type="button" class="chip-btn" data-tpl="state">状态图</button>
+        </div>
+        <div class="mermaid-split">
+          <div class="mermaid-col">
+            <div class="preview-label">Mermaid 代码（Markdown 语法）</div>
+            <textarea id="mermaidCodeInput" class="code-textarea tall" spellcheck="false"></textarea>
+          </div>
+          <div class="mermaid-col">
+            <div class="preview-label">实时渲染预览</div>
+            <div class="mermaid-preview-box" id="mermaidPreviewBox"></div>
+          </div>
+        </div>
+        <div class="modal-footer-right">
+          <button class="btn-outline" id="cancelMermaidBtn">取消</button>
+          <button class="btn-primary" id="confirmMermaidBtn">✓ 插入 / 更新图表</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== Modal: Insert Table ==================== -->
+  <div class="modal-backdrop" id="tableModal" style="display:none;">
+    <div class="modal-box modal-sm">
+      <div class="modal-header">
+        <h3>⊞ 插入表格</h3>
+        <button class="icon-btn" id="closeTableModalBtn">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="table-dim-grid">
+          <div class="editor-field">
+            <label>行数（含表头）</label>
+            <input type="number" id="tableRowsInput" value="4" min="2" max="20" />
+          </div>
+          <div class="editor-field">
+            <label>列数</label>
+            <input type="number" id="tableColsInput" value="3" min="1" max="10" />
+          </div>
+        </div>
+        <div class="modal-footer-right">
+          <button class="btn-outline" id="cancelTableBtn">取消</button>
+          <button class="btn-primary" id="confirmTableBtn">插入表格</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="vault-toast" id="vaultToast"></div>
+
+  <!-- Offline KaTeX & Mermaid Runtimes (100% local, MV3 CSP compliant) -->
+  <script src="../../assets/katex/katex.min.js"></script>
+  <script src="../../assets/mermaid/mermaid.min.js"></script>
+  <script type="module" src="library.js"></script>
+</body>
+</html>

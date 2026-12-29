@@ -1,0 +1,17 @@
+# Machine-specific generated Native Messaging Host files (created by running the installer)
+native-host/ai_vault_host.bat
+native-host/com.aichatvault.native.json
+
+# Release artifacts & archives
+release/
+dist/
+*.zip
+*.crx
+*.pem
+
+# Python & OS clutter
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
+desktop.ini
