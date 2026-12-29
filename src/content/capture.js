@@ -8,6 +8,33 @@
     return new Promise((r) => setTimeout(r, ms));
   }
 
+  function withTimeout(promise, ms, fallbackVal) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve(fallbackVal);
+        }
+      }, ms);
+      Promise.resolve(promise)
+        .then((val) => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve(val);
+          }
+        })
+        .catch(() => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve(fallbackVal);
+          }
+        });
+    });
+  }
+
   function nextFrame() {
     return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   }
@@ -284,41 +311,47 @@
     // Skip tiny website favicons (e.g. citation badges from t0.gstatic.com) to avoid CORS noise
     if (isTinyFavicon(liveImg, rawUrl)) return rawUrl;
 
-    // 1. Page context fetch (works great for same-origin signed endpoints with cookies)
-    try {
-      const resp = await fetch(rawUrl, { credentials: 'include' });
-      if (resp.ok) {
-        const blob = await resp.blob();
-        if (blob && blob.size > 0 && blob.type.startsWith('image/')) {
-          return await blobToDataUrl(blob);
+    return await withTimeout(
+      (async () => {
+        // 1. Page context fetch (works great for same-origin signed endpoints with cookies)
+        try {
+          const resp = await fetch(rawUrl, { credentials: 'include' });
+          if (resp.ok) {
+            const blob = await resp.blob();
+            if (blob && blob.size > 0 && blob.type.startsWith('image/')) {
+              return await blobToDataUrl(blob);
+            }
+          }
+        } catch (_) {}
+
+        // 2. Canvas draw fallback if image is already loaded and CORS-clean
+        if (liveImg && liveImg.complete && liveImg.naturalWidth > 0) {
+          try {
+            const c = document.createElement('canvas');
+            c.width = liveImg.naturalWidth;
+            c.height = liveImg.naturalHeight;
+            const ctx = c.getContext('2d');
+            ctx.drawImage(liveImg, 0, 0);
+            return c.toDataURL('image/png');
+          } catch (_) {}
         }
-      }
-    } catch (_) {}
 
-    // 2. Canvas draw fallback if image is already loaded and CORS-clean
-    if (liveImg && liveImg.complete && liveImg.naturalWidth > 0) {
-      try {
-        const c = document.createElement('canvas');
-        c.width = liveImg.naturalWidth;
-        c.height = liveImg.naturalHeight;
-        const ctx = c.getContext('2d');
-        ctx.drawImage(liveImg, 0, 0);
-        return c.toDataURL('image/png');
-      } catch (_) {}
-    }
+        // 3. Delegate to background service worker
+        try {
+          const res = await chrome.runtime.sendMessage({
+            type: FETCH_IMAGE_MSG,
+            url: rawUrl
+          });
+          if (res && res.ok && res.dataUrl) {
+            return res.dataUrl;
+          }
+        } catch (_) {}
 
-    // 3. Delegate to background service worker
-    try {
-      const res = await chrome.runtime.sendMessage({
-        type: FETCH_IMAGE_MSG,
-        url: rawUrl
-      });
-      if (res && res.ok && res.dataUrl) {
-        return res.dataUrl;
-      }
-    } catch (_) {}
-
-    return rawUrl;
+        return rawUrl;
+      })(),
+      4000,
+      rawUrl
+    );
   }
 
   function isDiagramSvg(liveSvg) {
@@ -706,12 +739,19 @@
       }
     });
 
-    // Step 5: Strip interactive page controls, scripts, screen-reader labels, and injected Vault UI
+    // Step 5: Strip interactive page controls, hidden/inert drafts, screen-reader labels, and injected Vault UI
     clone
       .querySelectorAll(
-        'script, noscript, iframe:not(.vault-widget-frame), textarea, input, .sr-only, .ai-vault-injected, [data-ai-vault-ui]'
+        'script, noscript, iframe:not(.vault-widget-frame), textarea, input, .sr-only, [inert], [hidden], .turn-action-controls, [data-markdown-copy="exclude"], .ait-chat-time-label, .ai-vault-injected, [data-ai-vault-ui]'
       )
-      .forEach((el) => el.remove());
+      .forEach((el) => {
+        if (!el.closest('.katex')) el.remove();
+      });
+
+    // Remove elements explicitly hidden via inline display:none (e.g. collapsed ChatGPT reasoning drafts)
+    clone.querySelectorAll('[style*="display: none"], [style*="display:none"]').forEach((el) => {
+      if (!el.closest('.katex, svg')) el.remove();
+    });
 
     // Remove <style> outside of <svg> and flattened shadow widgets
     clone.querySelectorAll('style').forEach((st) => {
@@ -879,6 +919,24 @@
     return out;
   }
 
+  async function captureElementsList(liveRoots, pageTheme) {
+    const valid = (Array.isArray(liveRoots) ? liveRoots : [liveRoots]).filter(Boolean);
+    if (!valid.length) return await captureElement(null, pageTheme);
+    if (valid.length === 1) return await captureElement(valid[0], pageTheme);
+
+    const caps = [];
+    for (const root of valid) {
+      caps.push(await captureElement(root, pageTheme));
+    }
+    return {
+      html: caps.map((c) => c.html).filter(Boolean).join('\n'),
+      text: caps.map((c) => c.text).filter(Boolean).join('\n\n'),
+      markdown: caps.map((c) => c.markdown).filter(Boolean).join('\n\n'),
+      latexSources: caps.flatMap((c) => c.latexSources || []),
+      features: mergeFeatures(caps.map((c) => c.features))
+    };
+  }
+
   /**
    * Capture a single turn (default mode: 'qa' = user question + assistant answer; or 'answer' = assistant only)
    */
@@ -887,20 +945,41 @@
     const messages = [];
     const featureList = [];
 
-    if (mode === 'qa' && turn.userContentEl) {
-      const userCap = await captureElement(turn.userContentEl, pageTheme);
-      messages.push({
-        role: 'user',
-        html: userCap.html,
-        text: userCap.text,
-        markdown: userCap.markdown,
-        latexSources: userCap.latexSources,
-        thinkingHtml: ''
-      });
-      featureList.push(userCap.features);
+    // Defensive check: if assistant contentEl accidentally contains an embedded user-message block,
+    // separate it cleanly so the user's question NEVER leaks into the assistant's reply!
+    let userEl = turn.userContentEl || null;
+    let assistantEls = (turn.contentEls && turn.contentEls.length ? turn.contentEls : [turn.contentEl]).filter(Boolean);
+
+    if (assistantEls.length === 1 && assistantEls[0].querySelector('[data-transcript-key^="user-message-"]')) {
+      const box = assistantEls[0];
+      if (!userEl) {
+        const uBlock = box.querySelector('[data-transcript-key^="user-message-"]');
+        userEl =
+          (uBlock && (uBlock.querySelector('[data-user-message-bubble="true"] .whitespace-pre-wrap') || uBlock.querySelector('[data-user-message-bubble="true"]') || uBlock)) ||
+          null;
+      }
+      const pureAssistant = Array.from(box.querySelectorAll('[data-transcript-key^="assistant-message-"]'));
+      if (pureAssistant.length > 0) {
+        assistantEls = pureAssistant;
+      }
     }
 
-    const ansCap = await captureElement(turn.contentEl, pageTheme);
+    if (mode === 'qa' && userEl) {
+      const userCap = await captureElement(userEl, pageTheme);
+      if (userCap.text || userCap.html) {
+        messages.push({
+          role: 'user',
+          html: userCap.html,
+          text: userCap.text,
+          markdown: userCap.markdown,
+          latexSources: userCap.latexSources,
+          thinkingHtml: ''
+        });
+        featureList.push(userCap.features);
+      }
+    }
+
+    const ansCap = await captureElementsList(assistantEls, pageTheme);
     let thinkingHtml = '';
     if (turn.thinkingEl) {
       const thinkCap = await captureElement(turn.thinkingEl, pageTheme);
@@ -957,7 +1036,8 @@
     const messages = [];
     const featureList = [];
     for (const item of rawTurns) {
-      const cap = await captureElement(item.contentEl, pageTheme);
+      const targets = item.contentEls && item.contentEls.length ? item.contentEls : [item.contentEl];
+      const cap = await captureElementsList(targets, pageTheme);
       let thinkingHtml = '';
       if (item.thinkingEl) {
         const tCap = await captureElement(item.thinkingEl, pageTheme);

@@ -319,12 +319,19 @@
 
     setState(isSaved ? 'saved' : 'idle');
 
+    // Prevent host page delegated handlers from swallowing pointer/mouse events
+    ['pointerdown', 'mousedown'].forEach((evt) => {
+      wrap.addEventListener(evt, (e) => e.stopPropagation());
+    });
+
     mainBtn.addEventListener('click', (e) => {
+      e.preventDefault();
       e.stopPropagation();
       onSaveQa();
     });
 
     moreBtn.addEventListener('click', (e) => {
+      e.preventDefault();
       e.stopPropagation();
       const willOpen = !menu.classList.contains('open');
       if (openMenuRef && openMenuRef !== menu) {

@@ -46,7 +46,9 @@
 
   function isTurnActionButton(btn) {
     if (!btn || btn.tagName !== 'BUTTON') return false;
-    if (btn.closest('pre, code, form, nav, aside, [data-ai-vault-ui]')) return false;
+    if (btn.closest('pre, code, form, nav, aside, [data-ai-vault-ui], [data-transcript-key^="user-message-"], [class*="group/user-message"]')) {
+      return false;
+    }
     const tid = (btn.getAttribute('data-testid') || '').toLowerCase();
     if (
       tid.includes('copy-turn') ||
@@ -66,8 +68,32 @@
     return /copy|复制|good response|bad response|满意|不错|赞|踩|read aloud|朗读|regenerate|重新生成|retry|重试/.test(label);
   }
 
+  function isElementHidden(el) {
+    if (!el) return true;
+    if (el.hasAttribute('inert') || el.hidden) return true;
+    if (el.closest('[inert], [hidden]')) return true;
+    const inlineDisplay = (el.style && el.style.display || '').toLowerCase();
+    if (inlineDisplay === 'none') return true;
+    try {
+      const cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return true;
+    } catch (_) {}
+    return false;
+  }
+
   function findActionBarIn(root) {
     if (!root) return null;
+
+    // 2026 ChatGPT native action bar class (exclude user-message action bars!)
+    const nativeBars = Array.from(root.querySelectorAll('.turn-action-controls')).filter(
+      (bar) =>
+        !bar.closest('[data-transcript-key^="user-message-"], [class*="group/user-message"], [inert]') &&
+        !isElementHidden(bar)
+    );
+    if (nativeBars.length > 0) {
+      return nativeBars[nativeBars.length - 1];
+    }
+
     const buttons = Array.from(root.querySelectorAll('button')).filter(isTurnActionButton);
     if (!buttons.length) return null;
 
@@ -78,7 +104,7 @@
     while (cur && cur !== root && steps < 5) {
       const rect = cur.getBoundingClientRect();
       const btnCount = cur.querySelectorAll('button').length;
-      const hasProse = Boolean(cur.querySelector('.markdown, .prose, p, pre, table'));
+      const hasProse = Boolean(cur.querySelector('.markdown, .prose, [data-markdown-text-style], p, pre, table'));
       if (!hasProse && btnCount >= 2 && rect.height > 0 && rect.height <= 80) {
         best = cur;
       }
@@ -188,7 +214,105 @@
   }
 
   /**
-   * 1. ChatGPT Adapter (chatgpt.com / chat.openai.com, including Projects & 2026 UI)
+   * Parse a 2026 ChatGPT [data-turn-transcript] container cleanly into separated:
+   * - userContentEl (from [data-transcript-key^="user-message-"])
+   * - contentEl / contentEls (from visible [data-transcript-key^="assistant-message-"])
+   * - thinkingEl (from visible [data-transcript-key^="chatgpt-reasoning-group-"])
+   * - actionBarEl (from assistant .turn-action-controls only)
+   */
+  function parseTranscriptTurn(transcriptEl, idx, isLast, generating) {
+    const userBlock = transcriptEl.querySelector('[data-transcript-key^="user-message-"]');
+    let userContentEl = null;
+    if (userBlock && !isElementHidden(userBlock)) {
+      userContentEl =
+        userBlock.querySelector('[data-user-message-bubble="true"] .whitespace-pre-wrap') ||
+        userBlock.querySelector('[data-user-message-bubble="true"]') ||
+        userBlock.querySelector('.whitespace-pre-wrap') ||
+        userBlock;
+    }
+
+    // Collect visible assistant answer blocks (excluding user blocks and inert/hidden drafts)
+    const assistantBlocks = Array.from(
+      transcriptEl.querySelectorAll('[data-transcript-key^="assistant-message-"]')
+    ).filter((el) => !isElementHidden(el));
+
+    // Fallback: search unit keys ending in ":assistant"
+    let contentEls = assistantBlocks;
+    if (!contentEls.length) {
+      contentEls = Array.from(
+        transcriptEl.querySelectorAll('[data-chatgpt-search-unit-key$=":assistant"], [data-markdown-text-style="assistant-message"]')
+      ).filter((el) => !isElementHidden(el) && !el.closest('[data-transcript-key^="chatgpt-reasoning-group-"]'));
+      contentEls = dedupeOuterElements(contentEls);
+    }
+
+    if (!contentEls.length) return null;
+
+    const primaryContentEl = contentEls[contentEls.length - 1];
+
+    // Optional visible reasoning / thinking block
+    const reasoningBlocks = Array.from(
+      transcriptEl.querySelectorAll('[data-transcript-key^="chatgpt-reasoning-group-"]')
+    ).filter((el) => !isElementHidden(el));
+    const thinkingEl = reasoningBlocks.length ? reasoningBlocks[0] : null;
+
+    // Locate assistant action bar (inside transcriptEl OR as its immediate sibling in ChatGPT 2026 DOM!)
+    let actionBarEl = findActionBarIn(primaryContentEl) || findActionBarIn(transcriptEl);
+    if (!actionBarEl) {
+      let sib = transcriptEl.nextElementSibling;
+      let hop = 0;
+      while (sib && hop < 3) {
+        if (sib.matches('.turn-action-controls') && !isElementHidden(sib)) {
+          actionBarEl = sib;
+          break;
+        }
+        const inside = findActionBarIn(sib);
+        if (inside) {
+          actionBarEl = inside;
+          break;
+        }
+        if (sib.hasAttribute('data-turn-transcript') || sib.querySelector('[data-turn-transcript]')) break;
+        sib = sib.nextElementSibling;
+        hop++;
+      }
+    }
+    if (!actionBarEl && transcriptEl.parentElement) {
+      const p = transcriptEl.parentElement;
+      if (p.querySelectorAll('[data-turn-transcript]').length === 1) {
+        actionBarEl = findActionBarIn(p);
+      }
+    }
+
+    // Derive a rock-solid stable turnId from ChatGPT's internal UUID search key
+    const searchKeyNode =
+      primaryContentEl.querySelector('[data-chatgpt-search-unit-key]') ||
+      transcriptEl.querySelector('[data-chatgpt-search-unit-key]') ||
+      transcriptEl.querySelector('[data-accepted-prompt-id]');
+    const rawKey =
+      (searchKeyNode && (searchKeyNode.getAttribute('data-accepted-prompt-id') || searchKeyNode.getAttribute('data-chatgpt-search-unit-key'))) ||
+      '';
+    const uuidMatch = rawKey.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+    const turnId = uuidMatch
+      ? `tr_${uuidMatch[0]}`
+      : `tr_${idx}_${hashString(primaryContentEl.textContent)}`;
+
+    const isStreaming = Boolean(
+      transcriptEl.querySelector('.result-streaming') || (isLast && generating)
+    );
+
+    return {
+      turnId,
+      containerEl: transcriptEl,
+      contentEl: primaryContentEl,
+      contentEls,
+      thinkingEl: thinkingEl && !primaryContentEl.contains(thinkingEl) ? thinkingEl : null,
+      userContentEl,
+      actionBarEl,
+      isStreaming
+    };
+  }
+
+  /**
+   * 1. ChatGPT Adapter (chatgpt.com / chat.openai.com, including Projects & 2026 live transcript UI)
    */
   const chatgptAdapter = {
     id: 'chatgpt',
@@ -211,9 +335,32 @@
         document.querySelector('.result-streaming')
       );
     },
+    resolveTurnFromContainer(containerEl) {
+      if (!containerEl || !containerEl.isConnected) return null;
+      const turns = this.getAssistantTurns();
+      return (
+        turns.find((t) => t.containerEl === containerEl) ||
+        turns.find((t) => t.containerEl.contains(containerEl) || containerEl.contains(t.containerEl)) ||
+        null
+      );
+    },
     getAssistantTurns() {
       const rootScope = document.querySelector('main') || document.body;
       if (!rootScope) return [];
+      const generating = this.isGenerating();
+
+      // Strategy 0 (Primary for 2026 ChatGPT): [data-turn-transcript] containers cleanly separate user & assistant!
+      const transcriptNodes = dedupeOuterElements(
+        Array.from(rootScope.querySelectorAll('[data-turn-transcript]')).filter((el) => !isInsideChromeUi(el))
+      );
+      if (transcriptNodes.length > 0) {
+        const turns = [];
+        for (let i = 0; i < transcriptNodes.length; i++) {
+          const parsed = parseTranscriptTurn(transcriptNodes[i], i, i === transcriptNodes.length - 1, generating);
+          if (parsed) turns.push(parsed);
+        }
+        if (turns.length > 0) return turns;
+      }
 
       // Strategy A: Standard turn wrappers (article / section / data-testid / data-turn / data-turn-id)
       const rawTurns = Array.from(
@@ -226,13 +373,11 @@
       if (turnNodes.length > 0) {
         const classified = turnNodes.map((el) => ({ el, role: classifyChatGptTurn(el) }));
         const turns = [];
-        const generating = this.isGenerating();
 
         for (let i = 0; i < classified.length; i++) {
           if (classified[i].role !== 'assistant') continue;
           const art = classified[i].el;
 
-          // Find preceding user turn
           let userContentEl = null;
           for (let j = i - 1; j >= 0; j--) {
             if (classified[j].role === 'user') {
@@ -266,6 +411,7 @@
             turnId: msgId,
             containerEl: art,
             contentEl,
+            contentEls: [contentEl],
             thinkingEl: thinkingEl && !contentEl.contains(thinkingEl) ? thinkingEl : null,
             userContentEl,
             actionBarEl,
@@ -275,13 +421,14 @@
         if (turns.length > 0) return turns;
       }
 
-      // Strategy B: Anchor directly on .markdown / .prose blocks inside main
+      // Strategy B: Anchor directly on .markdown / .prose / [data-markdown-text-style="assistant-message"]
       const mdBlocks = dedupeOuterElements(
-        Array.from(rootScope.querySelectorAll('.markdown, .prose')).filter((el) => !isInsideChromeUi(el))
+        Array.from(
+          rootScope.querySelectorAll('.markdown, .prose, [data-markdown-text-style="assistant-message"]')
+        ).filter((el) => !isInsideChromeUi(el) && !isElementHidden(el))
       );
       if (mdBlocks.length > 0) {
         return mdBlocks.map((mdEl, idx) => {
-          // Climb up to find enclosing turn box that includes the action bar (without swallowing sibling turns)
           let containerEl = mdEl.parentElement || mdEl;
           let actionBarEl = findActionBarIn(containerEl);
           let steps = 0;
@@ -310,6 +457,7 @@
             turnId: `md_${idx}_${hashString(mdEl.textContent)}`,
             containerEl,
             contentEl: mdEl,
+            contentEls: [mdEl],
             thinkingEl: null,
             userContentEl,
             actionBarEl,
@@ -318,7 +466,7 @@
         });
       }
 
-      // Strategy C: Ultimate fallback — anchor on visible response action bars (copy/like/dislike/read buttons)
+      // Strategy C: Fallback via visible assistant action bars (explicitly skipping user-message bars)
       const actionButtons = Array.from(rootScope.querySelectorAll('button')).filter(isTurnActionButton);
       const barSet = new Set();
       const bars = [];
@@ -332,16 +480,20 @@
 
       return bars
         .map((bar, idx) => {
-          // Climb up until container holds substantial answer text (but doesn't swallow another bar)
           let container = bar.parentElement;
           let steps = 0;
           while (container && container !== rootScope && steps < 8) {
             const otherBars = bars.filter((b) => b !== bar && container.contains(b));
             if (otherBars.length > 0) break;
             if ((container.textContent || '').trim().length > 20) {
-              // Keep climbing one more level if parent still belongs solely to this turn
               const p = container.parentElement;
-              if (p && p !== rootScope && bars.filter((b) => b !== bar && p.contains(b)).length === 0 && (p.textContent || '').trim().length <= (container.textContent || '').trim().length + 40) {
+              if (
+                p &&
+                p !== rootScope &&
+                !p.hasAttribute('data-turn-transcript') &&
+                bars.filter((b) => b !== bar && p.contains(b)).length === 0 &&
+                (p.textContent || '').trim().length <= (container.textContent || '').trim().length + 40
+              ) {
                 container = p;
                 steps++;
                 continue;
@@ -362,6 +514,7 @@
             turnId: `bar_${idx}_${hashString(contentEl.textContent)}`,
             containerEl: container,
             contentEl,
+            contentEls: [contentEl],
             thinkingEl: null,
             userContentEl,
             actionBarEl: bar,
@@ -373,6 +526,29 @@
     getAllTurns() {
       const rootScope = document.querySelector('main') || document.body;
       if (!rootScope) return [];
+
+      // Strategy 0: 2026 live transcript Q&A pairs
+      const transcriptNodes = dedupeOuterElements(
+        Array.from(rootScope.querySelectorAll('[data-turn-transcript]')).filter((el) => !isInsideChromeUi(el))
+      );
+      if (transcriptNodes.length > 0) {
+        const out = [];
+        for (let i = 0; i < transcriptNodes.length; i++) {
+          const parsed = parseTranscriptTurn(transcriptNodes[i], i, false, false);
+          if (!parsed) continue;
+          if (parsed.userContentEl) {
+            out.push({ role: 'user', contentEl: parsed.userContentEl, contentEls: [parsed.userContentEl], thinkingEl: null });
+          }
+          out.push({
+            role: 'assistant',
+            contentEl: parsed.contentEl,
+            contentEls: parsed.contentEls,
+            thinkingEl: parsed.thinkingEl
+          });
+        }
+        if (out.length > 0) return out;
+      }
+
       const rawTurns = Array.from(
         rootScope.querySelectorAll(
           'article[data-testid^="conversation-turn-"], section[data-testid^="conversation-turn-"], [data-testid^="conversation-turn-"], [data-turn="assistant"], [data-turn="user"], [data-turn-id], article'
@@ -396,21 +572,21 @@
             return {
               role,
               contentEl,
+              contentEls: [contentEl],
               thinkingEl: thinkingEl && contentEl && !contentEl.contains(thinkingEl) ? thinkingEl : null
             };
           })
           .filter(Boolean);
       }
 
-      // Fallback from getAssistantTurns()
       const items = [];
       const seen = new Set();
       for (const t of this.getAssistantTurns()) {
         if (t.userContentEl && !seen.has(t.userContentEl)) {
           seen.add(t.userContentEl);
-          items.push({ role: 'user', contentEl: t.userContentEl, thinkingEl: null });
+          items.push({ role: 'user', contentEl: t.userContentEl, contentEls: [t.userContentEl], thinkingEl: null });
         }
-        items.push({ role: 'assistant', contentEl: t.contentEl, thinkingEl: t.thinkingEl });
+        items.push({ role: 'assistant', contentEl: t.contentEl, contentEls: t.contentEls || [t.contentEl], thinkingEl: t.thinkingEl });
       }
       return items;
     }
