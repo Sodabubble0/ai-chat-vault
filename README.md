@@ -1,112 +1,126 @@
-# AI Chat Vault（AI 对话收藏馆 & 本地个人知识库）
+# AI Chat Vault
 
-[![Manifest V3](https://img.shields.io/badge/Chrome%20%2F%20Edge-Manifest%20V3-10a37f?style=flat-square)](https://developer.chrome.com/docs/extensions/mv3/)
-[![Zero Build](https://img.shields.io/badge/Build-Zero%20Dependency-4f46e5?style=flat-square)](#安装与使用chrome--edge-通用)
+<p align="center">
+  <strong>English</strong> | <a href="./README_zh.md">简体中文</a>
+</p>
+
+[![Chrome / Edge](https://img.shields.io/badge/Chrome%20%2F%20Edge-Manifest%20V3-10a37f?style=flat-square)](https://developer.chrome.com/docs/extensions/mv3/)
+[![Zero Build](https://img.shields.io/badge/Build-Zero%20Dependency-4f46e5?style=flat-square)](#installation-chrome--edge)
+[![Offline First](https://img.shields.io/badge/Storage-Local%20%26%20Offline-0ea5e9?style=flat-square)](#custom-local-storage-folder-windows-native-bridge)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](./LICENSE)
 
-一款专为 **Chrome / Edge** 设计的**零构建、纯本地离线**浏览器插件：一键高保真收藏 **ChatGPT / DeepSeek / Claude / Gemini** 的精彩问答对，并内置 **类「语雀文档」个人知识库笔记本**，支持自由编辑、荧光高亮、离线编辑 **LaTeX 数学公式** 与 **Mermaid 流程图**，并可通过 Native Messaging 将收藏数据直接保存到自定义本地硬盘目录（如 D 盘 / E 盘），重启浏览器无需重复授权。
+A **zero-build, local-first Chrome & Edge extension** that saves high-fidelity Q&A pairs from **ChatGPT, DeepSeek, Claude, and Gemini** directly to your local disk—preserving **LaTeX math formulas, Mermaid flowcharts/diagrams, SVG/Canvas visuals, images, tables, and syntax-highlighted code**—paired with a built-in **Yuque-style personal knowledge base & rich-text notebook**.
 
 ---
 
-## 核心特性
+## Why AI Chat Vault?
 
-### 1. 像素级高保真抓取（解决普通复制痛点）
-- **默认收藏「问答对」**：在 AI 回答下方点击 **「☆ 收藏」**，自动将你的提问与 AI 回答成对保存；点击右侧 `▾` 也可选择「仅收藏此条回答」或「收藏整篇对话」。
-- **LaTeX 数学公式**：完整保留渲染结果并内置离线 KaTeX 样式与 20 个本地 WOFF2 字体，断网永不乱码；点击任意公式一键复制原始 LaTeX 源码。
-- **流程图 / 框架图 / SVG**：完整支持 ChatGPT 原生 Mermaid 流程图及各类内联/沙箱图表（含双层沙箱 iframe 穿透与超长图分段高清截屏兜底），自动去除裁切边框，支持点击全屏灯箱放大。
-- **Canvas 与临时签名图片**：`<canvas>` 固化为高清 PNG，网页有时效的图片自动转 Base64 永久保存，告别过期裂图。
-- **代码块、表格与深度思考**：完整保留语法高亮与一键复制，保留表格与思考过程折叠块。
+Copying useful answers out of web AI chats usually breaks formatting: LaTeX equations turn into garbled text, Mermaid diagrams disappear, signed image URLs expire after a few hours, and syntax highlighting is lost.
 
-### 2. 类「语雀文档」本地个人知识库
-- **三栏沉浸式工作台**：
-  - **左侧多级目录树**：支持无限层级文件夹嵌套、折叠/展开、新建空白个人笔记、移动文档、快捷全文检索（`Ctrl+J`，支持搜索标题、正文、标签与 LaTeX 源码）、按平台/特征筛选及实时字数统计。
-  - **默认「阅读模式」+ 一键「✎ 编辑」**：日常翻阅防误触（待办任务清单可直接勾选）；点击右上角「编辑」滑出语雀风格格式化工具栏（标题 H1~H4、加粗/斜体/下划线/删除线/行内代码、8 色文字色、7 色荧光笔高亮、列表、待办清单、引用、Callout 高亮提示块、表格增删行列、`Ctrl+V` 直接粘贴剪贴板截图）。
-  - **Markdown 快捷输入 & `/` 命令面板**：行首输入 `# ` / `- ` / `1. ` / `[] ` / `> ` / `---` 自动转换，输入 `/` 呼出快捷插入菜单。
-  - **离线 LaTeX & Mermaid 图表编辑器**：内置离线 `katex.min.js` 与 `mermaid.min.js`，支持新建或**双击已有公式/Mermaid 图表实时离线二次修改**（内置流程图、时序图、思维导图、类图、状态图 5 套模板）。
-  - **AI 原版快照保护**：AI 收藏文档编辑时自动保留原始快照，随时支持 **「↺ 还原 AI 原版」**。
-  - **右侧实时树形大纲（TOC）**：编辑时实时同步，滚动自动高亮当前章节，支持一键折叠左右栏。
+**AI Chat Vault** captures the exact rendered DOM, embeds offline KaTeX fonts and Base64 assets, and turns your saved chats into an editable, searchable local notebook.
 
-### 3. 自定义本地硬盘存储路径（支持 D/E 盘 · 重启免授权）
-- **Native Messaging 本地直存（Windows 推荐）**：
-  - 双击运行目录中的 `安装本地存储桥接.bat`（基于系统 Python，无需管理员权限、零后台常驻进程、自动识别 Chrome 与 Edge 插件 ID）。
-  - 选定电脑上任意目录（如 `D:\AI收藏` 或 `E:\知识库`）作为默认存储路径，重启浏览器**无需任何授权弹窗**，所有数据和自动生成的独立离线 `.html` 直接落盘：
+---
+
+## Key Features
+
+### 1. High-Fidelity Multi-AI Capture
+- **Q&A Pairs by Default**: Click **「☆ Save」** beneath any assistant response to save both your prompt and the AI's answer together (or open the `▾` dropdown to save only the answer or the entire conversation).
+- **Multi-Platform Support**: Deeply adapted for **ChatGPT** (`chatgpt.com`, including Projects & native Mermaid diagrams), with built-in adapters for **DeepSeek**, **Claude**, and **Gemini**.
+- **LaTeX Math Formulas**: Preserves rendered KaTeX output with bundled offline CSS and all 20 WOFF2 math fonts; click any equation in Read Mode to copy its raw LaTeX source.
+- **Flowcharts, Diagrams & SVGs**: Captures native ChatGPT Mermaid SVGs, inline SVGs, Shadow DOM visuals, and sandboxed iframe widgets (with recursive nested-iframe relay and multi-slice screenshot fallback), with click-to-zoom lightbox preview.
+- **Permanent Media & Code**: Converts `<canvas>` elements to PNG and external/signed images to Base64 Data URIs; preserves code blocks with syntax highlighting, tables, and collapsible reasoning/thinking blocks.
+
+### 2. Local Knowledge Base & Rich-Text Notebook
+- **Three-Pane Workspace**:
+  - **Left Directory Tree**: Multi-level nested folders, blank personal notes, document moving, full-text search (`Ctrl+J`, including titles, notes, tags, and LaTeX source), platform/feature filters, and live word count.
+  - **Read Mode by Default + One-Click Edit**: Prevents accidental edits while reviewing (todo checkboxes remain clickable in Read Mode). Click **Edit** to reveal a full formatting toolbar: headings (`H1`–`H4`), bold/italic/underline/strikethrough/inline code, text colors, multi-color highlighter, bullet/numbered lists, todo checklists, blockquotes, callout boxes, tables with row/column controls, and direct clipboard image paste (`Ctrl+V`).
+  - **Markdown Shortcuts & `/` Slash Menu**: Type `# `, `- `, `1. `, `[] `, `> `, `---` at line start to format instantly, or type `/` to open the quick-insert menu.
+  - **Offline LaTeX & Mermaid Editors**: Powered by bundled offline `katex.min.js` and `mermaid.min.js`. Insert new equations/diagrams or **double-click any existing formula or Mermaid card** to edit live offline (includes flowchart, sequence, mindmap, class, and state diagram templates).
+  - **Original Snapshot Protection**: Automatically keeps the original captured AI messages so you can restore the unedited version at any time.
+  - **Live Outline (TOC)**: Auto-updates while editing and highlights the active section as you scroll.
+
+### 3. Custom Local Storage Path (Windows Native Bridge)
+- **Store on Any Drive (e.g. `D:\` or `E:\`) Without Re-Prompting**:
+  - Run the one-click installer (`install-native-bridge.bat`) once to register a lightweight Python Native Messaging host under `HKCU` (no administrator privileges, no background server daemon).
+  - Choose any local directory (e.g. `D:\AI-Vault`). Saved notes and standalone `.html` exports are written directly there—no browser restart permission prompts:
     ```text
-    D:\AI收藏\
-    ├── html\           ← 每条笔记/收藏自动生成独立离线 .html，双击直接高保真查看
-    └── .vault-data\    ← 知识库多级目录树 tree.json、索引与结构化文档数据
+    D:\AI-Vault\
+    ├── html\           # Standalone offline .html files (double-click to view in any browser)
+    └── .vault-data\    # Multi-level folder tree (tree.json), index, and structured items
     ```
-- **导出与备份**：支持单篇导出自包含 `.html`（含内联 KaTeX 字体与交互）、导出 Markdown、打印/另存 PDF，以及全库 JSON 一键备份与导入恢复。
+- **Flexible Export & Backup**: Export any note as a self-contained single-file `.html` (with inlined KaTeX fonts & interactive scripts), Markdown (`.md`), Print/PDF, or full JSON library backup/restore.
 
 ---
 
-## 安装与使用（Chrome / Edge 通用）
+## Installation (Chrome / Edge)
 
-本项目为 **零构建原生 Manifest V3 架构**，无需安装 Node.js 或编译，下载后即可直接加载：
+No Node.js or build step required—load the folder directly:
 
-### 第一步：加载扩展程序
-1. 下载本仓库代码（或从 Releases 下载 `.zip` 压缩包并解压到本地任意文件夹）。
-2. **Chrome**：地址栏打开 `chrome://extensions/` → 开启右上角 **开发者模式** → 点击 **加载已解压的扩展程序** → 选择包含 `manifest.json` 的项目根目录。
-   **Edge**：地址栏打开 `edge://extensions/` → 开启左侧 **开发人员模式** → 点击 **加载解压缩的扩展** → 选择项目根目录。
-3. 建议将 **「AI 对话收藏馆」** 固定到浏览器工具栏。
+### Step 1: Load the Unpacked Extension
+1. Clone this repository or download and unzip the latest release from **Releases**.
+2. **Chrome**: Open `chrome://extensions/` → enable **Developer mode** → click **Load unpacked** → select the repository root folder (containing `manifest.json`).
+   **Edge**: Open `edge://extensions/` → enable **Developer mode** → click **Load unpacked** → select the repository root folder.
+3. Pin **AI Chat Vault** to your browser toolbar for quick access.
 
-### 第二步：配置自定义存储目录（可选，推荐设为 D/E 盘目录）
-> 需本机已安装 Python 3（Windows 10/11）。
-1. 双击项目根目录的 **`安装本地存储桥接.bat`**（自动扫描 Chrome / Edge 插件 ID 并写入当前用户注册表，无需管理员权限）。
-2. 在扩展管理页点击本插件的 **刷新 ↻**。
-3. 点击浏览器工具栏插件图标 → **「设到 D/E 盘」**（或在知识库左下角点击 **「存储设置」**），输入或点击 **「浏览...」** 选择你想保存的目录即可（原浏览器内已有收藏会自动迁移并清空 C 盘占用）。
+### Step 2: Configure Custom Local Folder (Optional, Recommended on Windows)
+> Requires Python 3 installed on Windows 10/11.
+1. Double-click **`install-native-bridge.bat`** in the project root (automatically detects your Chrome/Edge extension ID and registers the host under `HKCU`, no admin rights needed).
+2. Reload the extension once on `chrome://extensions/` (or `edge://extensions/`).
+3. Click the extension icon → **Storage Settings**, then type or browse to your preferred folder (e.g. `D:\AI-Vault`). Any existing items stored in the browser will be migrated automatically.
 
-### 第三步：开始使用
-- **收藏对话**：打开 ChatGPT / DeepSeek / Claude / Gemini 对话页（首次安装后请刷新页面），点击任意回答底部的 **「☆ 收藏 ▾」**。
-- **打开知识库**：点击工具栏插件图标，或直接按快捷键 **`Alt + Shift + V`**。
+### Step 3: Start Capturing & Taking Notes
+- Refresh your open ChatGPT / DeepSeek / Claude / Gemini tab and click **「☆ Save ▾」** below any response.
+- Click the toolbar icon or press **`Alt + Shift + V`** anytime to open your local knowledge base.
 
 ---
 
-## 常用快捷键
+## Keyboard Shortcuts
 
-| 快捷键 | 功能 |
+| Shortcut | Action |
 | :--- | :--- |
-| `Alt + Shift + V` | 全局打开 / 切换到本地 AI 个人知识库 |
-| `Ctrl + J` | 知识库内快速聚焦全局搜索框 |
-| `Ctrl + S` | 编辑模式下立即保存到本地硬盘 |
-| `Ctrl + B` / `I` / `U` / `E` | 加粗 / 斜体 / 下划线 / 行内代码 |
-| `/`（编辑区输入） | 唤起快捷插入菜单（Mermaid 图表、LaTeX 公式、表格、提示块等） |
+| `Alt + Shift + V` | Open or focus the local knowledge base |
+| `Ctrl + J` | Focus the sidebar full-text search |
+| `Ctrl + S` | Save changes immediately in Edit Mode |
+| `Ctrl + B` / `I` / `U` / `E` | Bold / Italic / Underline / Inline code |
+| `/` (in Edit Mode) | Open the quick-insert slash command menu |
 
 ---
 
-## 项目目录结构
+## Project Structure
 
 ```text
 ai-chat-vault/
-├── manifest.json                 # Chrome / Edge Manifest V3 配置
-├── LICENSE                       # MIT 开源协议
-├── README.md                     # 项目说明文档
-├── 安装本地存储桥接.bat          # Windows 一键注册 Native Messaging 桥接脚本
+├── manifest.json                 # Chrome / Edge Manifest V3 configuration
+├── LICENSE                       # MIT License
+├── README.md                     # English documentation
+├── README_zh.md                  # Simplified Chinese documentation
+├── install-native-bridge.bat     # Windows one-click Native Messaging installer
 ├── native-host/
-│   ├── host.py                   # Python 本地直存宿主（二进制协议、分片读取、目录树）
-│   └── install_host.py           # 自动发现 Chrome/Edge 插件 ID 并注册 HKCU
+│   ├── host.py                   # Python Native Messaging disk bridge (chunked reads, tree storage)
+│   └── install_host.py           # Auto-discovers Chrome/Edge extension ID and registers HKCU
 ├── assets/
-│   ├── icons/                    # 插件图标 (16 / 48 / 128)
-│   ├── katex/                    # 离线 KaTeX CSS、JS 与 20 个 WOFF2 字体
-│   └── mermaid/                  # 离线 Mermaid 矢量渲染引擎
+│   ├── icons/                    # Extension icons (16 / 48 / 128)
+│   ├── katex/                    # Offline KaTeX CSS, JS, and 20 WOFF2 fonts
+│   └── mermaid/                  # Offline Mermaid diagram engine
 └── src/
-    ├── shared/                   # 统一存储路由、IndexedDB、Native Bridge、渲染样式、HTML 导出器
-    ├── content/                  # 多平台适配器、高保真抓取引擎、跨沙箱子帧桥接、页面注入 UI
+    ├── shared/                   # Unified storage router, IndexedDB, Native Bridge, render CSS, HTML exporter
+    ├── content/                  # Multi-AI adapters, DOM capture engine, nested-iframe bridge, injected UI
     ├── background/               # Manifest V3 Service Worker
-    ├── popup/                    # 工具栏快捷弹窗
-    └── library/                  # 类语雀三栏个人知识库、富文本编辑引擎、离线公式/图表弹窗
+    ├── popup/                    # Toolbar popup UI
+    └── library/                  # Three-pane knowledge base, WYSIWYG editor, offline LaTeX & Mermaid modals
 ```
 
 ---
 
-## 隐私与安全声明
+## Privacy & Permissions
 
-- **100% 本地运行**：插件不包含任何第三方统计、追踪代码或远程后端服务，你的所有对话与笔记仅保存在你自己的电脑上。
-- **权限说明**：
-  - `nativeMessaging`：仅用于与用户主动注册的本地 `host.py` 通信，实现任意磁盘目录直存。
-  - `tabs` / `<all_urls>`：仅用于兼容各类 AI 网页的多层沙箱 iframe 流程图抓取与兜底区域截屏，绝不在非操作时机读取或上传任何网页数据。
+- **100% Local**: No analytics, no telemetry, and no remote servers. All captured conversations and notes stay strictly on your own machine.
+- **Permissions**:
+  - `nativeMessaging`: Used solely to communicate with the local `host.py` script that you explicitly register for custom folder storage.
+  - `tabs` & `<all_urls>`: Used to support nested sandboxed diagram iframes and visual fallback capture when saving a response; no page content is ever collected in the background or sent externally.
 
 ---
 
-## 开源协议
+## License
 
-本项目基于 [MIT License](./LICENSE) 开源，欢迎提 Issue 与 Pull Request！
+Licensed under the [MIT License](./LICENSE). Issues and pull requests are welcome!
