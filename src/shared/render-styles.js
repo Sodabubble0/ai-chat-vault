@@ -360,6 +360,7 @@ export const VAULT_RENDER_CSS = `
   background: transparent !important;
   padding: 0 !important;
   border-radius: 0 !important;
+  font-family: inherit !important;
   font-size: inherit;
   color: var(--v-text);
   white-space: pre !important;
