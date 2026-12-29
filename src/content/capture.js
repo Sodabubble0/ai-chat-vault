@@ -504,7 +504,17 @@
       if (node.classList.contains('vault-code-block')) {
         const lang = node.querySelector('.vault-code-lang')?.textContent?.trim() || '';
         const code = node.querySelector('pre code, pre')?.textContent || '';
-        return `\n\`\`\`${lang === 'text' ? '' : lang}\n${code.replace(/\n$/, '')}\n\`\`\`\n\n`;
+        const fenceLang = !lang || lang === 'text' || lang === 'plaintext' || lang === '纯文本' ? '' : lang;
+        return `\n\`\`\`${fenceLang}\n${code.replace(/\n$/, '')}\n\`\`\`\n\n`;
+      }
+      if (node.getAttribute && node.getAttribute('data-markdown-copy') === 'code-block') {
+        const lang = (node.getAttribute('data-language') || '').trim();
+        const code = node.querySelector('code')?.textContent || node.textContent || '';
+        const fenceLang = !lang || lang === 'text' || lang === 'plaintext' ? '' : lang;
+        return `\n\`\`\`${fenceLang}\n${code.replace(/\n$/, '')}\n\`\`\`\n\n`;
+      }
+      if (node.getAttribute && node.getAttribute('data-markdown-copy') === 'inline-code') {
+        return `\`${node.textContent || ''}\``;
       }
       if (node.classList.contains('vault-diagram-wrap')) {
         return `\n[内嵌 SVG 图表/流程图]\n\n`;
@@ -763,15 +773,14 @@
       if (!btn.closest('svg')) btn.remove();
     });
 
-    // Step 6: Normalize Code Blocks (<pre>) with clean header + copy button
+    // Step 6: Normalize Code Blocks (both ChatGPT 2026 [data-markdown-copy="code-block"] and standard <pre>)
     let hasCode = false;
-    const pres = Array.from(clone.querySelectorAll('pre'));
-    pres.forEach((pre) => {
-      const codeEl = pre.querySelector('code');
-      if (!codeEl) return;
-      hasCode = true;
-      const lang = detectCodeLanguage(pre);
-
+    const formatCodeLang = (rawLang) => {
+      const clean = String(rawLang || '').trim();
+      if (!clean || /^(text|plaintext|plain)$/i.test(clean)) return '纯文本';
+      return clean;
+    };
+    const buildVaultCodeBlock = (langLabel, codeEl) => {
       const wrapper = document.createElement('div');
       wrapper.className = 'vault-code-block';
 
@@ -780,7 +789,7 @@
 
       const langSpan = document.createElement('span');
       langSpan.className = 'vault-code-lang';
-      langSpan.textContent = lang;
+      langSpan.textContent = formatCodeLang(langLabel);
 
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
@@ -792,13 +801,50 @@
 
       const cleanPre = document.createElement('pre');
       const cleanCode = codeEl.cloneNode(true);
+      cleanCode.removeAttribute('class');
       cleanPre.appendChild(cleanCode);
 
       wrapper.appendChild(header);
       wrapper.appendChild(cleanPre);
+      return wrapper;
+    };
 
-      // Replace outer code-card wrapper if <pre> is wrapped tightly
-      pre.replaceWith(wrapper);
+    // 6a. ChatGPT 2026 div-based code blocks (no <pre> wrapper!)
+    const chatgptCodeBlocks = Array.from(clone.querySelectorAll('[data-markdown-copy="code-block"]'));
+    chatgptCodeBlocks.forEach((block) => {
+      const codeEl = block.querySelector('code') || block.querySelector('[data-code-block-source="true"]');
+      if (!codeEl) return;
+      hasCode = true;
+      const lang =
+        block.getAttribute('data-language') ||
+        codeEl.getAttribute('data-language') ||
+        'plaintext';
+      let codeNode = codeEl;
+      if (codeNode.tagName.toLowerCase() !== 'code') {
+        const c = document.createElement('code');
+        c.innerHTML = codeNode.innerHTML;
+        codeNode = c;
+      }
+      block.replaceWith(buildVaultCodeBlock(lang, codeNode));
+    });
+
+    // 6b. Standard <pre><code> blocks (DeepSeek / Claude / Gemini / classic ChatGPT)
+    const pres = Array.from(clone.querySelectorAll('pre')).filter((p) => !p.closest('.vault-code-block'));
+    pres.forEach((pre) => {
+      const codeEl = pre.querySelector('code');
+      if (!codeEl) return;
+      hasCode = true;
+      const lang = detectCodeLanguage(pre);
+      pre.replaceWith(buildVaultCodeBlock(lang, codeEl));
+    });
+
+    // 6c. Normalize ChatGPT 2026 <span data-markdown-copy="inline-code"> into semantic <code> pills
+    clone.querySelectorAll('[data-markdown-copy="inline-code"]').forEach((el) => {
+      if (el.closest('pre, .vault-code-block')) return;
+      if (el.tagName.toLowerCase() === 'code') return;
+      const code = document.createElement('code');
+      code.textContent = el.textContent || '';
+      el.replaceWith(code);
     });
 
     // Step 7: Wrap diagram SVGs in responsive zoomable frame & unwrap clipping parent boxes

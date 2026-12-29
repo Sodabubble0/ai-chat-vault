@@ -9,8 +9,8 @@ export const VAULT_RENDER_CSS = `
   --v-bg-subtle: #f7f7f8;
   --v-bg-elevated: #ffffff;
   --v-bg-user: #f4f4f4;
-  --v-bg-code: #f6f8fa;
-  --v-bg-code-header: #eceff3;
+  --v-bg-code: #f5f5f5;
+  --v-bg-code-header: #ededee;
   --v-bg-inline-code: #ececec;
   --v-bg-blockquote: #f8fafc;
   --v-bg-table-head: #f3f4f6;
@@ -269,20 +269,23 @@ export const VAULT_RENDER_CSS = `
   margin: 1.5em 0;
 }
 
-/* Inline Code */
-.vault-prose :not(pre) > code {
+/* Inline Code (both semantic <code> and ChatGPT 2026 [data-markdown-copy="inline-code"]) */
+.vault-prose :not(pre):not([data-code-block-source]) > code,
+.vault-prose [data-markdown-copy="inline-code"] {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   font-size: 0.875em;
   background: var(--v-bg-inline-code);
-  padding: 0.15em 0.42em;
-  border-radius: 5px;
+  padding: 0.14em 0.44em;
+  border-radius: 6px;
   color: var(--v-text);
+  font-weight: 450;
+  white-space: break-spaces;
 }
 
-/* Code Blocks */
+/* Code Blocks (normalized .vault-code-block) */
 .vault-code-block {
-  margin: 1.1em 0;
-  border-radius: 10px;
+  margin: 1.15em 0;
+  border-radius: 12px;
   border: 1px solid var(--v-border);
   background: var(--v-bg-code);
   overflow: hidden;
@@ -292,18 +295,27 @@ export const VAULT_RENDER_CSS = `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 14px;
+  padding: 8px 14px;
   background: var(--v-bg-code-header);
   border-bottom: 1px solid var(--v-border);
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--v-text-secondary);
   user-select: none;
 }
 
 .vault-code-lang {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   font-weight: 600;
-  text-transform: lowercase;
+}
+
+.vault-code-lang::before {
+  content: "</>";
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  opacity: 0.78;
 }
 
 .vault-copy-btn {
@@ -333,22 +345,74 @@ export const VAULT_RENDER_CSS = `
   background: var(--v-bg-code);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   font-size: 13.5px;
-  line-height: 1.6;
+  line-height: 1.65;
   tab-size: 2;
+  white-space: pre;
 }
 
 .vault-prose > pre {
-  border-radius: 10px;
+  border-radius: 12px;
   border: 1px solid var(--v-border);
-  margin: 1.1em 0;
+  margin: 1.15em 0;
 }
 
 .vault-prose pre code {
-  background: transparent;
-  padding: 0;
+  background: transparent !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
   font-size: inherit;
   color: var(--v-text);
-  white-space: pre;
+  white-space: pre !important;
+  display: block;
+}
+
+/* Backwards-compatible rendering for already-saved ChatGPT 2026 [data-markdown-copy="code-block"] cards */
+.vault-prose [data-markdown-copy="code-block"] {
+  display: block;
+  margin: 1.15em 0;
+  border-radius: 12px;
+  border: 1px solid var(--v-border);
+  background: var(--v-bg-code);
+  overflow: hidden;
+}
+
+.vault-prose [data-markdown-copy="code-block"]::before {
+  content: "</>  " attr(data-language);
+  display: block;
+  padding: 8px 14px;
+  background: var(--v-bg-code-header);
+  border-bottom: 1px solid var(--v-border);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--v-text-secondary);
+}
+
+.vault-prose [data-markdown-copy="code-block"][data-language="plaintext"]::before,
+.vault-prose [data-markdown-copy="code-block"][data-language="text"]::before,
+.vault-prose [data-markdown-copy="code-block"]:not([data-language])::before {
+  content: "</>  纯文本";
+}
+
+.vault-prose [data-markdown-copy="code-block"] [data-code-block-source="true"] {
+  display: block;
+  padding: 14px 16px;
+  overflow-x: auto;
+  background: var(--v-bg-code);
+  white-space: pre !important;
+}
+
+.vault-prose [data-markdown-copy="code-block"] code {
+  display: block !important;
+  background: transparent !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  white-space: pre !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace !important;
+  font-size: 13.5px !important;
+  line-height: 1.65 !important;
+  color: var(--v-text) !important;
+  tab-size: 2;
 }
 
 /* Syntax Highlighting (Highlight.js + Prism compatibility) */
