@@ -302,6 +302,25 @@
   }
 
   /**
+   * Ensure an actionBarEl is genuinely near the BOTTOM of the assistant's reply
+   * (never an in-content table/code/chart toolbar thousands of pixels above the bottom!).
+   */
+  function isActionBarAtTurnBottom(turn) {
+    if (!turn || !turn.actionBarEl || !turn.actionBarEl.isConnected) return false;
+    if (!turn.contentEl || !turn.contentEl.isConnected) return true;
+    try {
+      const barRect = turn.actionBarEl.getBoundingClientRect();
+      const contentRect = turn.contentEl.getBoundingClientRect();
+      if (contentRect.height > 200 && barRect.height > 0 && barRect.top < contentRect.bottom - 160) {
+        return false;
+      }
+      return true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /**
    * Mount our independent, always-visible dock outside React-controlled .turn-action-controls,
    * automatically falling back through candidate anchors until genuine screen visibility is confirmed.
    */
@@ -314,8 +333,8 @@
       return null;
     };
 
-    // Candidate 1: Directly after ChatGPT's native actionBarEl (climbing out of any flex-row or opacity:0 wrapper)
-    if (turn.actionBarEl && turn.actionBarEl.isConnected) {
+    // Candidate 1: Directly after ChatGPT's native bottom actionBarEl (rejecting in-content toolbars!)
+    if (isActionBarAtTurnBottom(turn)) {
       let anchor = turn.actionBarEl;
       let hops = 0;
       while (anchor && anchor.parentElement && hops < 3) {
@@ -330,7 +349,6 @@
         const parentIsRow = parentCs && parentCs.display.includes('flex') && parentCs.flexDirection.startsWith('row');
         const anchorIsFaded = anchorCs && parseFloat(anchorCs.opacity) < 0.25;
         if (parentIsRow || anchorIsFaded) {
-          // Don't climb past a container that wraps multiple turns
           if (parent.querySelectorAll('[data-turn-transcript], article').length > 1) break;
           anchor = parent;
           hops++;

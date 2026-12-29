@@ -46,7 +46,11 @@
 
   function isTurnActionButton(btn) {
     if (!btn || btn.tagName !== 'BUTTON') return false;
-    if (btn.closest('pre, code, form, nav, aside, [data-ai-vault-ui], [data-transcript-key^="user-message-"], [class*="group/user-message"]')) {
+    if (
+      btn.closest(
+        'pre, code, table, figure, form, nav, aside, .katex, [data-mermaid-render-status], [data-ai-vault-ui], [data-transcript-key^="user-message-"], [class*="group/user-message"], [class*="table"]'
+      )
+    ) {
       return false;
     }
     const tid = (btn.getAttribute('data-testid') || '').toLowerCase();
@@ -65,6 +69,10 @@
       ' ' +
       (btn.getAttribute('title') || '')
     ).toLowerCase();
+    // Explicitly reject in-content widget buttons (table copy, code copy, diagram copy, etc.)
+    if (/table|表格|code|代码|image|图片|chart|图表|expand|展开|全屏|download|下载/.test(label)) {
+      return false;
+    }
     return /copy|复制|good response|bad response|满意|不错|赞|踩|read aloud|朗读|regenerate|重新生成|retry|重试/.test(label);
   }
 
@@ -82,24 +90,39 @@
     return false;
   }
 
+  function isUserActionBar(bar) {
+    if (!bar) return true;
+    const cls = typeof bar.className === 'string' ? bar.className : '';
+    if (cls.includes('user-message')) return true;
+    if (bar.closest('[data-transcript-key^="user-message-"], [class*="group/user-message"], [data-message-author-role="user"], [inert]')) {
+      return true;
+    }
+    return false;
+  }
+
+  function findNativeActionBarIn(root) {
+    if (!root) return null;
+    if (root.matches && root.matches('.turn-action-controls')) {
+      return !isUserActionBar(root) && !isElementHidden(root, { checkVisibility: true }) ? root : null;
+    }
+    const nativeBars = Array.from(root.querySelectorAll('.turn-action-controls')).filter(
+      (bar) => !isUserActionBar(bar) && !isElementHidden(bar, { checkVisibility: true })
+    );
+    return nativeBars.length > 0 ? nativeBars[nativeBars.length - 1] : null;
+  }
+
   function findActionBarIn(root) {
     if (!root) return null;
 
-    // 2026 ChatGPT native action bar class (exclude user-message action bars!)
-    const nativeBars = Array.from(root.querySelectorAll('.turn-action-controls')).filter(
-      (bar) =>
-        !bar.closest('[data-transcript-key^="user-message-"], [class*="group/user-message"], [inert]') &&
-        !isElementHidden(bar, { checkVisibility: true })
-    );
-    if (nativeBars.length > 0) {
-      return nativeBars[nativeBars.length - 1];
-    }
+    // 1. Prefer explicit 2026 ChatGPT native assistant action bar class
+    const nativeBar = findNativeActionBarIn(root);
+    if (nativeBar) return nativeBar;
 
+    // 2. Heuristic fallback: pick the LAST matching turn-level action button (bottom of turn, never top table!)
     const buttons = Array.from(root.querySelectorAll('button')).filter(isTurnActionButton);
     if (!buttons.length) return null;
 
-    // Pick the first action button and climb to the compact horizontal button-bar container
-    let cur = buttons[0].parentElement;
+    let cur = buttons[buttons.length - 1].parentElement;
     let best = cur;
     let steps = 0;
     while (cur && cur !== root && steps < 5) {
@@ -289,31 +312,51 @@
     ).filter((el) => !isElementHidden(el));
     const thinkingEl = reasoningBlocks.length ? reasoningBlocks[0] : null;
 
-    // Locate assistant action bar (inside transcriptEl OR as its immediate sibling in ChatGPT 2026 DOM!)
-    let actionBarEl = findActionBarIn(primaryContentEl) || findActionBarIn(transcriptEl);
+    // Locate assistant bottom action bar:
+    // Priority 1: Authoritative .turn-action-controls sibling AFTER transcriptEl (standard 2026 ChatGPT layout!)
+    // Priority 2: Authoritative .turn-action-controls inside transcriptEl or single-turn parent
+    // Priority 3: Heuristic button bar ONLY AFTER native checks fail (avoids table Copy buttons inside prose!)
+    let actionBarEl = null;
+    {
+      let sib = transcriptEl.nextElementSibling;
+      let hop = 0;
+      while (sib && hop < 4) {
+        if (sib.hasAttribute('data-turn-transcript') || sib.querySelector('[data-turn-transcript]')) break;
+        const foundNative = findNativeActionBarIn(sib);
+        if (foundNative) {
+          actionBarEl = foundNative;
+          break;
+        }
+        sib = sib.nextElementSibling;
+        hop++;
+      }
+    }
     if (!actionBarEl) {
+      actionBarEl = findNativeActionBarIn(primaryContentEl) || findNativeActionBarIn(transcriptEl);
+    }
+    if (!actionBarEl && transcriptEl.parentElement) {
+      const p = transcriptEl.parentElement;
+      if (p.querySelectorAll('[data-turn-transcript]').length === 1) {
+        actionBarEl = findNativeActionBarIn(p);
+      }
+    }
+    if (!actionBarEl) {
+      // Heuristic fallback: check siblings after transcriptEl first, then transcriptEl itself
       let sib = transcriptEl.nextElementSibling;
       let hop = 0;
       while (sib && hop < 3) {
-        if (sib.matches('.turn-action-controls') && !isElementHidden(sib, { checkVisibility: true })) {
-          actionBarEl = sib;
-          break;
-        }
+        if (sib.hasAttribute('data-turn-transcript') || sib.querySelector('[data-turn-transcript]')) break;
         const inside = findActionBarIn(sib);
         if (inside) {
           actionBarEl = inside;
           break;
         }
-        if (sib.hasAttribute('data-turn-transcript') || sib.querySelector('[data-turn-transcript]')) break;
         sib = sib.nextElementSibling;
         hop++;
       }
     }
-    if (!actionBarEl && transcriptEl.parentElement) {
-      const p = transcriptEl.parentElement;
-      if (p.querySelectorAll('[data-turn-transcript]').length === 1) {
-        actionBarEl = findActionBarIn(p);
-      }
+    if (!actionBarEl) {
+      actionBarEl = findActionBarIn(transcriptEl);
     }
 
     // Derive a rock-solid stable turnId from ChatGPT's internal UUID search key
